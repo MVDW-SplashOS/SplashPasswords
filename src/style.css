@@ -1,0 +1,12 @@
+.login-letter { border-radius: 9px; min-width: 36px; min-height: 36px; font-weight: 700; color: white; background: @accent_bg_color; }
+.login-letter.c0 { background: #3584e4; } .login-letter.c1 { background: #2190a4; }
+.login-letter.c2 { background: #3a944a; } .login-letter.c3 { background: #c88800; }
+.login-letter.c4 { background: #ed5b00; } .login-letter.c5 { background: #e62d42; }
+.login-letter.c6 { background: #d56199; } .login-letter.c7 { background: #9141ac; }
+.login-letter.large { border-radius: 16px; min-width: 64px; min-height: 64px; font-size: 26px; }
+.secret { font-family: monospace; }
+.one-time { font-family: monospace; font-size: 20px; letter-spacing: 2px; }
+.picker { border-radius: 16px; background: @window_bg_color; color: @window_fg_color; box-shadow: 0 6px 24px alpha(black, .35), 0 0 0 1px alpha(currentColor, .12); }
+window.picker-window { background: none; }
+.picker listview { background: none; }
+.ask-title { font-size: 20px; font-weight: 700; }

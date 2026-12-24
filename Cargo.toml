@@ -1,0 +1,79 @@
+[package]
+name = "splash-passwords"
+version = "0.1.0"
+edition = "2021"
+description = "SplashOS Passwords: your password managers in one place, for every app"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/MVDW-SplashOS/SplashPasswords"
+
+[lib]
+name = "splash_passwords"
+path = "src/lib.rs"
+
+[[bin]]
+name = "splash-passwords"
+path = "src/main.rs"
+
+# GTK must own the main thread: the GUI tests bring their own main()
+[[test]]
+name = "gui"
+path = "tests/gui.rs"
+harness = false
+
+[[test]]
+name = "keyring"
+path = "tests/keyring.rs"
+harness = false
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.9", features = ["v4_12"] }
+adw = { package = "libadwaita", version = "0.7", features = ["v1_5"] }
+glib = { version = "0.20", features = ["v2_68"] }
+gtk4-layer-shell = "0.5"
+futures-channel = "0.3"
+async-channel = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+splash-ui = { git = "https://github.com/MVDW-SplashOS/SplashKit" }
+# the vault
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+rand = "0.8"
+zeroize = { version = "1", features = ["derive", "serde"] }
+base64 = "0.22"
+sha2 = "0.10"
+sha1 = "0.10"
+hmac = "0.12"
+# the Secret Service's encrypted sessions
+hkdf = "0.12"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+num-bigint = "0.4"
+# the managers
+keepass = "0.18"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+url = "2"
+psl = "2"
+libc = "0.2"
+# typing into other windows
+wayland-client = "0.31"
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+
+[dev-dependencies]
+keepass = { version = "0.18", features = ["save_kdbx4"] }
+
+[profile.release]
+lto = true
+strip = true
+
+# made to be slow, but not that slow
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.aes]
+opt-level = 3
+[profile.dev.package.num-bigint]
+opt-level = 3

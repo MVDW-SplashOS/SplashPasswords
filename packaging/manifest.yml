@@ -1,0 +1,9 @@
+# Basic package metadata
+package: "Splash_passwords"
+version: "0.1.0"
+
+# Build information
+build:
+  1:
+    script: "splash_passwords.sh"
+    patch: false

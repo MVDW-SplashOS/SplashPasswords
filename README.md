@@ -1,0 +1,86 @@
+# Passwords
+
+The passwords of SplashOS, written in Rust with GTK 4 and libadwaita. It
+brings the logins of your password managers together in one app, and hands
+them out when an app asks for a password.
+
+- **Password managers**: Bitwarden (also Vaultwarden and servers of your own),
+  1Password, Proton Pass, and KeePass files. They are connected in Settings,
+  under Accounts. Nothing is changed in them; new logins are kept here.
+- **The keyring of the system** (`org.freedesktop.secrets`, and the Secret
+  portal for Flatpaks): browsers, mail apps, Git and others keep their
+  passwords here.
+- **When an app asks for a login that a manager has**, a window shows which
+  ones fit, and you choose. The app gets only that one.
+- **Super+P** anywhere: search a login, and it is typed in the app you are in.
+  Enter types the password, Shift+Enter the user name too, with a Tab between.
+- **One-time codes** of logins that have them.
+
+`splash-passwords` opens the window, `--pick` the search, `--lock` locks, and
+`--service` only runs the services (D-Bus starts it when needed).
+
+## How it is kept
+
+In `~/.local/share/splash-passwords/vault.json`, with a password of its own:
+Argon2id (64 MiB) makes the key that opens a random one, and that encrypts
+everything with XChaCha20-Poly1305. Outside of it are only salted hashes, to
+tell an app that something is there while it is locked, and `managers.json`
+with the names of the connected managers for Settings.
+
+Without the password it cannot be opened, also not by us. It does not open by
+itself when you log in. It locks when it is not used for a while, and its
+memory cannot be read by other programs of the user.
+
+What signs in to a manager is in the vault too. For Bitwarden that is the key
+of its session, for 1Password the password (its sessions last half an hour),
+for a KeePass file its password.
+
+## The tools of the managers
+
+Bitwarden, 1Password and Proton have official command line tools. The one that
+is needed is downloaded from its maker when a manager is connected, checked
+against the SHA-256 in `src/managers/tools.rs`, and removed with the last
+account that uses it. KeePass files are read by the
+[keepass](https://crates.io/crates/keepass) crate.
+
+Proton's tool needs a paid Proton plan. 1Password and Proton Pass follow their
+documentation, but have not been tried with real accounts yet.
+
+| File | What |
+|------|------|
+| `src/vault.rs` | the encrypted file |
+| `src/core.rs` | open, locked, syncing |
+| `src/managers/` | the password managers and their tools |
+| `src/keyring.rs` | the Secret Service and the Secret portal |
+| `src/client.rs` | which app is asking |
+| `src/control.rs` | what Settings uses to connect managers |
+| `src/ask.rs` | the windows that ask |
+| `src/picker.rs`, `src/typing.rs` | Super+P |
+| `src/window.rs` | the app |
+
+## Building
+
+```sh
+cargo build --release
+```
+
+Needs GTK 4.12+, libadwaita 1.5+ and gtk4-layer-shell. On SplashOS that
+libadwaita is [SplashAdwaita](https://github.com/MVDW-SplashOS/SplashAdwaita).
+
+`packaging/` is the SplashBuilder recipe. `.github/workflows/package.yml`
+publishes the source tarball with the vendored crates as `v<version>`.
+
+## Tests
+
+```sh
+cargo test --lib
+env -u WAYLAND_DISPLAY GDK_BACKEND=x11 xvfb-run -a dbus-run-session cargo test --test gui
+PYTHON=python3 cargo test --test keyring     # needs secretstorage
+tests/managers.sh …                          # a real Vaultwarden, see the file
+```
+
+`SPLASH_SHOTS=<dir>` saves pictures of the windows.
+
+## License
+
+GPL-3.0-or-later.
