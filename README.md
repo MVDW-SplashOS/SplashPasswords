@@ -5,7 +5,7 @@ brings the logins of your password managers together in one app, and hands
 them out when an app asks for a password.
 
 - **Password managers**: Bitwarden (also Vaultwarden and servers of your own),
-  1Password, Proton Pass, and KeePass files. They are connected in Settings,
+  1Password, Proton Pass, Passbolt, and KeePass files. They are connected in Settings,
   under Accounts. Nothing is changed in them; new logins are kept here.
 - **The keyring of the system** (`org.freedesktop.secrets`, and the Secret
   portal for Flatpaks): browsers, mail apps, Git and others keep their
@@ -25,8 +25,8 @@ them out when an app asks for a password.
 Codes that change with a counter (HOTP) do not work, and neither do the
 messages where you choose or type a number, or press Approve: Google and
 Microsoft send those only to their own apps. The guides show how to sign in
-with a code instead. For 1Password a code is only known once its login is
-opened, so those are not in the list of codes.
+with a code instead. For 1Password and Passbolt a code is only known once its
+login is opened, so those are not in the list of codes.
 
 `splash-passwords` opens the window, `--pick` the search, `--lock` locks, and
 `--service` only runs the services (D-Bus starts it when needed).
@@ -45,11 +45,12 @@ memory cannot be read by other programs of the user.
 
 What signs in to a manager is in the vault too. For Bitwarden that is the key
 of its session, for 1Password the password (its sessions last half an hour),
-for a KeePass file its password.
+for a KeePass file its password, and for Passbolt the private key of the
+recovery kit with its passphrase.
 
 ## The tools of the managers
 
-Bitwarden, 1Password and Proton have official command line tools. The one that
+Bitwarden, 1Password, Proton and Passbolt have official command line tools. The one that
 is needed is downloaded from its maker when a manager is connected, checked
 against the SHA-256 in `src/managers/tools.rs`, and removed with the last
 account that uses it. KeePass files are read by the
@@ -57,6 +58,11 @@ account that uses it. KeePass files are read by the
 
 Proton's tool needs a paid Proton plan. 1Password and Proton Pass follow their
 documentation, but have not been tried with real accounts yet.
+
+Passbolt was tried with a server of version 5.14. Its passwords are read one by
+one when they are needed, as it writes down who read which. When it asks for
+two-factor codes, the key of an authenticator app is needed: its tool signs in
+anew each time. YubiKey and Duo do not work there.
 
 | File | What |
 |------|------|

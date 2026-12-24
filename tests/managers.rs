@@ -78,3 +78,43 @@ fn no_bitwarden() {
     f.insert("server".into(), Secret::new("http://localhost:1".into()));
     assert!(m.connect(&f, &me(&[])).err().unwrap().contains("https://"));
 }
+
+/// Needs a Passbolt server, PB_TEST_SERVER. PB_TEST_KIT is the file of a
+/// user with the logins "Example" and "Shop" (with a code), PB_TEST_KIT2 of
+/// one with two-factor codes, PB_TEST_KIT3 of nobody.
+#[test]
+#[ignore]
+fn passbolt() {
+    let fields = |kit: &str, password: &str| -> BTreeMap<String, Secret> { [("server", env("PB_TEST_SERVER")), ("key-file", env(kit)), ("password", password.into())].into_iter().map(|(k, v)| (k.to_string(), Secret::new(v))).collect() };
+    let new = |id: &str| Manager { id: id.into(), kind: Kind::Passbolt, ..Default::default() };
+    let mut m = new("p1");
+    assert_eq!(m.connect(&fields("PB_TEST_KIT", "wrong one"), &me(&[])).err().unwrap(), "The passphrase is not right");
+    assert!(m.secrets.is_empty());
+    assert!(m.connect(&fields("PB_TEST_KIT3", "x"), &me(&[])).err().unwrap().ends_with("does not know this private key"));
+
+    let all = m.connect(&fields("PB_TEST_KIT", "correct horse"), &me(&[])).unwrap();
+    assert_eq!((all.len(), m.account.as_str()), (2, "grace@example.org"));
+    let of = |t: &str| all.iter().find(|l| l.title.starts_with(t)).unwrap();
+    assert_eq!((of("Example").username.as_str(), of("Example").urls[0].as_str()), ("max", "https://www.example.com/login"));
+    assert!(all.iter().all(|l| l.password.is_none()), "passwords are read one by one");
+    let (password, code) = m.reveal(&of("Example").id).unwrap();
+    assert_eq!((password.as_str(), code.as_str()), ("p1 é", ""));
+    let (password, code) = m.reveal(&of("Shop").id).unwrap();
+    assert_eq!((password.as_str(), Otp::parse(&code).unwrap().at(0).0.len()), ("pw2", 8));
+    m.forget();
+    assert!(!m.dir().exists());
+}
+
+#[test]
+#[ignore]
+fn passbolt_codes() {
+    let fields: BTreeMap<String, Secret> = [("server", env("PB_TEST_SERVER")), ("key-file", env("PB_TEST_KIT2")), ("password", "other horse".into())].into_iter().map(|(k, v)| (k.to_string(), Secret::new(v))).collect();
+    let mut m = Manager { id: "p2".into(), kind: Kind::Passbolt, ..Default::default() };
+    assert_eq!(m.connect(&fields, &me(&["123456"])).err().unwrap(), "That is a code, not the key it is made with");
+    let key = env("PB_TEST_CODE");
+    assert!(m.connect(&fields, &me(&[&key])).unwrap().is_empty());
+    assert!(m.fetch().unwrap().is_empty());
+    m.secrets.remove("codes");
+    assert_eq!(m.fetch().err().unwrap(), AGAIN);
+    m.forget();
+}

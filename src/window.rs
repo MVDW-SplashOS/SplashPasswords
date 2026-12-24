@@ -374,7 +374,7 @@ impl Window {
         } else {
             self.status.set_icon_name(Some("dialog-password-symbolic"));
             self.status.set_title("No Logins Yet");
-            self.status.set_description(Some("Connect Bitwarden, 1Password, Proton Pass or a KeePass file, or add a login yourself."));
+            self.status.set_description(Some("Connect Bitwarden, 1Password, Proton Pass, Passbolt or a KeePass file, or add a login yourself."));
             self.status.set_child(Some(&gtk::Button::builder().label("Connect…").action_name("win.connect").halign(gtk::Align::Center).css_classes(["pill", "suggested-action"]).build()));
         }
         let syncing = self.core.with(|v| v.data.managers.iter().any(|m| self.core.syncing(&m.id))) == Some(true);

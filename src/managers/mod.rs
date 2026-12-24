@@ -4,6 +4,7 @@
 mod bitwarden;
 mod keepass;
 mod onepassword;
+mod passbolt;
 mod proton;
 pub mod run;
 pub mod tools;
@@ -23,18 +24,20 @@ pub enum Kind {
     Bitwarden,
     OnePassword,
     ProtonPass,
+    Passbolt,
     #[serde(rename = "keepass")]
     KeePass,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Bitwarden, Kind::OnePassword, Kind::ProtonPass, Kind::KeePass];
+    pub const ALL: [Kind; 5] = [Kind::Bitwarden, Kind::OnePassword, Kind::ProtonPass, Kind::Passbolt, Kind::KeePass];
 
     pub fn id(self) -> &'static str {
         match self {
             Kind::Bitwarden => "bitwarden",
             Kind::OnePassword => "one-password",
             Kind::ProtonPass => "proton-pass",
+            Kind::Passbolt => "passbolt",
             Kind::KeePass => "keepass",
         }
     }
@@ -48,6 +51,7 @@ impl Kind {
             Kind::Bitwarden => "Bitwarden",
             Kind::OnePassword => "1Password",
             Kind::ProtonPass => "Proton Pass",
+            Kind::Passbolt => "Passbolt",
             Kind::KeePass => "KeePass",
         }
     }
@@ -57,6 +61,7 @@ impl Kind {
             Kind::Bitwarden => Some(&tools::BITWARDEN),
             Kind::OnePassword => Some(&tools::ONEPASSWORD),
             Kind::ProtonPass => Some(&tools::PROTON),
+            Kind::Passbolt => Some(&tools::PASSBOLT),
             Kind::KeePass => None,
         }
     }
@@ -70,7 +75,7 @@ pub struct Manager {
     pub kind: Kind,
     /// an e-mail address, or a file
     pub account: String,
-    /// a Bitwarden server of one's own, or the address of a 1Password team
+    /// a Bitwarden or Passbolt server, or the address of a 1Password team
     pub server: String,
     pub secrets: BTreeMap<String, Secret>,
     /// when its logins were last read, and what went wrong since
@@ -138,6 +143,7 @@ impl Manager {
             Kind::Bitwarden => bitwarden::connect(self, &password, ask),
             Kind::OnePassword => onepassword::connect(self, &password, &field("key"), ask),
             Kind::ProtonPass => proton::connect(self, ask),
+            Kind::Passbolt => passbolt::connect(self, &password, &field("key-file"), ask),
             Kind::KeePass => keepass::connect(self, &password, &field("key-file")),
         };
         let all = done.and_then(|()| {
@@ -160,6 +166,7 @@ impl Manager {
             Kind::Bitwarden => bitwarden::fetch(self),
             Kind::OnePassword => onepassword::fetch(self),
             Kind::ProtonPass => proton::fetch(self),
+            Kind::Passbolt => passbolt::fetch(self),
             Kind::KeePass => keepass::fetch(self),
         }
     }
@@ -168,6 +175,7 @@ impl Manager {
     pub fn reveal(&mut self, login: &str) -> Result<(Secret, Secret), String> {
         match self.kind {
             Kind::OnePassword => onepassword::reveal(self, login),
+            Kind::Passbolt => passbolt::reveal(self, login),
             _ => Err("This login has no password".into()),
         }
     }
@@ -180,7 +188,7 @@ impl Manager {
                 Kind::Bitwarden => bitwarden::sign_out(self),
                 Kind::OnePassword => onepassword::sign_out(self),
                 Kind::ProtonPass => proton::sign_out(self),
-                Kind::KeePass => Ok(()),
+                Kind::Passbolt | Kind::KeePass => Ok(()),
             };
             let _ = std::fs::remove_dir_all(dir);
         }

@@ -1,4 +1,4 @@
-//! The tools of Bitwarden, 1Password and Proton. They are large, and only
+//! The tools of Bitwarden, 1Password, Proton and Passbolt. They are large, and only
 //! who uses one needs it: they come from their makers when a manager is
 //! connected. The version is fixed and checked here, so nothing else is run.
 
@@ -18,8 +18,15 @@ pub struct Tool {
     url: &'static str,
     sha256: &'static str,
     megabytes: u64,
-    /// in a zip file
-    zip: bool,
+    pack: Pack,
+}
+
+/// What it comes in.
+enum Pack {
+    Bare,
+    Zip,
+    /// tar.gz
+    Tar,
 }
 
 pub static BITWARDEN: Tool = Tool {
@@ -29,7 +36,7 @@ pub static BITWARDEN: Tool = Tool {
     url: "https://github.com/bitwarden/clients/releases/download/cli-v2026.11.2/bw-oss-linux-2026.11.2.zip",
     sha256: "c03ed7f6612a39e9850b53db9154358e301679a162b06f31acd428be3fa6bd88",
     megabytes: 153,
-    zip: true,
+    pack: Pack::Zip,
 };
 
 pub static ONEPASSWORD: Tool = Tool {
@@ -39,7 +46,7 @@ pub static ONEPASSWORD: Tool = Tool {
     url: "https://cache.agilebits.com/dist/1P/op2/pkg/v2.44.0/op_linux_amd64_v2.44.0.zip",
     sha256: "1a4ee124f17d306bb280916be7cb51b0ff897944f776f2110d2d19b05b54824c",
     megabytes: 49,
-    zip: true,
+    pack: Pack::Zip,
 };
 
 pub static PROTON: Tool = Tool {
@@ -49,7 +56,17 @@ pub static PROTON: Tool = Tool {
     url: "https://proton.me/download/pass-cli/2.8.2/pass-cli-linux-x86_64",
     sha256: "c23dd5acb5acbc66a6a19741c2e3f36080e949c2e753e23ecf4ced95b8cbe555",
     megabytes: 58,
-    zip: false,
+    pack: Pack::Bare,
+};
+
+pub static PASSBOLT: Tool = Tool {
+    name: "passbolt",
+    version: "0.5.3",
+    of: "Passbolt",
+    url: "https://github.com/passbolt/go-passbolt-cli/releases/download/v0.5.3/go-passbolt-cli_0.5.3_linux_amd64.tar.gz",
+    sha256: "1ea6fa624de9a5c4a021c6ef75b448990c6e867ea45093a4789605cde3509c16",
+    megabytes: 20,
+    pack: Pack::Tar,
 };
 
 static ONE: Mutex<()> = Mutex::new(());
@@ -143,12 +160,21 @@ impl Tool {
         let new = to.with_extension("new");
         let mut out = std::fs::File::create(&new).map_err(e)?;
         let file = std::fs::File::open(from).map_err(e)?;
-        if self.zip {
-            let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-            let program = zip.by_name(self.name).map_err(|e| e.to_string())?;
-            std::io::copy(&mut program.take(1 << 30), &mut out).map_err(e)?;
-        } else {
-            std::io::copy(&mut &file, &mut out).map_err(e)?;
+        match self.pack {
+            Pack::Zip => {
+                let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+                let program = zip.by_name(self.name).map_err(|e| e.to_string())?;
+                std::io::copy(&mut program.take(1 << 30), &mut out).map_err(e)?;
+            }
+            Pack::Tar => {
+                let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
+                let mut all = tar.entries().map_err(e)?.flatten();
+                let program = all.find(|f| f.path().is_ok_and(|p| p == Path::new(self.name))).ok_or("The tool is not in what came")?;
+                std::io::copy(&mut program.take(1 << 30), &mut out).map_err(e)?;
+            }
+            Pack::Bare => {
+                std::io::copy(&mut &file, &mut out).map_err(e)?;
+            }
         }
         out.sync_all().map_err(e)?;
         use std::os::unix::fs::PermissionsExt;
@@ -189,11 +215,28 @@ mod tests {
         z.write_all(b"#!/bin/sh\necho yes\n").unwrap();
         z.finish().unwrap();
         let sum: String = Sha256::digest(std::fs::read(&zip).unwrap()).iter().map(|b| format!("{b:02x}")).collect();
-        let good = Tool { name: "tool", version: "1", of: "Me", url: "", sha256: Box::leak(sum.into_boxed_str()), megabytes: 1, zip: true };
+        let good = Tool { name: "tool", version: "1", of: "Me", url: "", sha256: Box::leak(sum.into_boxed_str()), megabytes: 1, pack: Pack::Zip };
         let to = t.0.join("tool");
         good.unpack(&zip, &to).unwrap();
         assert_eq!(Command::new(&to).output().unwrap().stdout, b"yes\n");
         std::fs::remove_file(&to).unwrap();
+
+        let packed = t.0.join("a.tar.gz");
+        let mut a = tar::Builder::new(flate2::write::GzEncoder::new(std::fs::File::create(&packed).unwrap(), Default::default()));
+        for (name, text) in [("README", "no"), ("tool", "#!/bin/sh\necho tar\n")] {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(text.len() as u64);
+            h.set_mode(0o644);
+            h.set_cksum();
+            a.append_data(&mut h, name, text.as_bytes()).unwrap();
+        }
+        a.into_inner().unwrap().finish().unwrap();
+        let sum: String = Sha256::digest(std::fs::read(&packed).unwrap()).iter().map(|b| format!("{b:02x}")).collect();
+        let tarred = Tool { sha256: Box::leak(sum.into_boxed_str()), pack: Pack::Tar, ..good };
+        tarred.unpack(&packed, &to).unwrap();
+        assert_eq!(Command::new(&to).output().unwrap().stdout, b"tar\n");
+        std::fs::remove_file(&to).unwrap();
+        let good = Tool { pack: Pack::Zip, ..tarred };
         let bad = Tool { sha256: "00", ..good };
         assert!(bad.unpack(&zip, &to).unwrap_err().contains("not the tool"));
         assert!(!to.exists());
