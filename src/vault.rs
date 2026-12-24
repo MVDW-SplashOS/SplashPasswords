@@ -302,7 +302,7 @@ impl Vault {
     pub fn web(&self) -> Vec<Web> {
         let surf: Vec<_> = self.data.items.iter().filter_map(|i| Some((i.attributes.get("origin")?, i.attributes.get("username")?))).collect();
         let mut all = Vec::new();
-        for (manager, l) in self.logins().filter(|(_, l)| !l.careful) {
+        for (manager, l) in self.logins().filter(|(_, l)| !l.careful && !l.only_code()) {
             for origin in l.origins() {
                 if surf.iter().any(|(o, u)| **o == origin && **u == l.username) {
                     continue;

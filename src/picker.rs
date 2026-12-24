@@ -81,9 +81,6 @@ impl Picker {
             .into_iter()
             .map(|(w, text, key)| {
                 let b = gtk::Button::builder().label(text).tooltip_text(format!("Type it ({key})")).focusable(false).build();
-                if w == What::Password {
-                    b.add_css_class("suggested-action");
-                }
                 bar.append(&b);
                 (w, b)
             })
@@ -117,7 +114,7 @@ impl Picker {
         });
         let me = Rc::downgrade(&p);
         p.list.connect_row_activated(move |_, _| if let Some(p) = me.upgrade() {
-            p.take(What::Password);
+            p.take(p.usual());
         });
         for (w, b) in &p.buttons {
             let (me, w) = (Rc::downgrade(&p), *w);
@@ -139,7 +136,7 @@ impl Picker {
         let (ctrl, shift) = (state.contains(gdk::ModifierType::CONTROL_MASK), state.contains(gdk::ModifierType::SHIFT_MASK));
         match key {
             gdk::Key::Escape => self.window.close(),
-            gdk::Key::Return | gdk::Key::KP_Enter => self.take(if ctrl { What::Code } else if shift { What::Both } else { What::Password }),
+            gdk::Key::Return | gdk::Key::KP_Enter => self.take(if ctrl { What::Code } else if shift { What::Both } else { self.usual() }),
             gdk::Key::u | gdk::Key::U if ctrl => self.take(What::User),
             gdk::Key::Down | gdk::Key::Up => {
                 let at = self.list.selected_row().map_or(-1, |r| r.index()) + if key == gdk::Key::Down { 1 } else { -1 };
@@ -188,12 +185,20 @@ impl Picker {
         self.shown.borrow().get(self.list.selected_row()?.index() as usize).cloned()
     }
 
+    /// What Enter types.
+    fn usual(&self) -> What {
+        if self.selected().is_some_and(|(_, l)| l.only_code()) { What::Code } else { What::Password }
+    }
+
     fn light(&self) {
         let l = self.selected().map(|(_, l)| l);
+        let usual = self.usual();
         for (w, b) in &self.buttons {
+            if *w == usual { b.add_css_class("suggested-action") } else { b.remove_css_class("suggested-action") }
             b.set_sensitive(l.as_ref().is_some_and(|l| match w {
-                What::Password => true,
-                What::User | What::Both => !l.username.is_empty(),
+                What::Password => !l.only_code(),
+                What::User => !l.username.is_empty(),
+                What::Both => !l.username.is_empty() && !l.only_code(),
                 // (a manager may only tell when it is asked)
                 What::Code => !l.totp.is_empty() || l.password.is_none(),
             }));

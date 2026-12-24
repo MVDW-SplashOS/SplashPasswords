@@ -5,6 +5,7 @@ use crate::ask::Windows;
 use crate::core::{Core, State};
 use crate::keyring::{self, Keyring};
 use crate::picker::Picker;
+use crate::vault::Secret;
 use crate::window::Window;
 use crate::{control, ui, wayfire, APP_ID};
 use adw::prelude::*;
@@ -156,6 +157,10 @@ impl App {
                 });
             }
             Some("--lock") => self.core.lock(),
+            // (from a website, or an app that reads QR codes)
+            Some(a) if a.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("otpauth")) => {
+                self.open().heard(Secret::new(a.to_string()));
+            }
             _ => {
                 self.open();
             }

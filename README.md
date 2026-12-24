@@ -14,7 +14,19 @@ them out when an app asks for a password.
   ones fit, and you choose. The app gets only that one.
 - **Super+P** anywhere: search a login, and it is typed in the app you are in.
   Enter types the password, Shift+Enter the user name too, with a Tab between.
-- **One-time codes** of logins that have them.
+- **One-time codes**, so no other authenticator app is needed: all of them are
+  under Codes, also those of the password managers. Add one from a QR code on
+  the screen, in front of the camera or in a picture, or type its key.
+  `otpauth:` links open here.
+- **Moving from Google Authenticator**: its export, also when that is several
+  QR codes. **From Microsoft Authenticator**: that has no export, so a guide
+  shows how each account gets a new code for here.
+
+Codes that change with a counter (HOTP) do not work, and neither do the
+messages where you choose or type a number, or press Approve: Google and
+Microsoft send those only to their own apps. The guides show how to sign in
+with a code instead. For 1Password a code is only known once its login is
+opened, so those are not in the list of codes.
 
 `splash-passwords` opens the window, `--pick` the search, `--lock` locks, and
 `--service` only runs the services (D-Bus starts it when needed).
@@ -57,6 +69,9 @@ documentation, but have not been tried with real accounts yet.
 | `src/ask.rs` | the windows that ask |
 | `src/picker.rs`, `src/typing.rs` | Super+P |
 | `src/window.rs` | the app |
+| `src/authenticator.rs` | adding codes, and the guides for other apps |
+| `src/codes.rs` | what the QR codes say, also those of Google Authenticator |
+| `src/qr.rs`, `src/screen.rs` | finding QR codes in pictures; pictures of the screen |
 
 ## Building
 
@@ -76,10 +91,13 @@ publishes the source tarball with the vendored crates as `v<version>`.
 cargo test --lib
 env -u WAYLAND_DISPLAY GDK_BACKEND=x11 xvfb-run -a dbus-run-session cargo test --test gui
 PYTHON=python3 cargo test --test keyring     # needs secretstorage
+tests/export.py                              # makes the QR codes of tests/gui.rs
 tests/managers.sh …                          # a real Vaultwarden, see the file
 ```
 
-`SPLASH_SHOTS=<dir>` saves pictures of the windows.
+`SPLASH_SHOTS=<dir>` saves pictures of the windows. The scenario `screen` of the
+GUI test needs a Wayland compositor with wlr-screencopy, and is skipped under
+Xvfb. `SPLASH_CAMERA_PICTURE=tests/qr.jpg` makes that file the camera.
 
 ## License
 

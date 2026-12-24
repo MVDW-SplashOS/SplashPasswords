@@ -58,8 +58,13 @@ libc = "0.2"
 # typing into other windows
 wayland-client = "0.31"
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
+# QR codes, on the screen and in front of the camera
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+rqrr = { version = "0.11", default-features = false }
+splash-v4l = { git = "https://github.com/MVDW-SplashOS/SplashKit" }
 
 [dev-dependencies]
+qrcode = { version = "0.15", default-features = false }
 keepass = { version = "0.18", features = ["save_kdbx4"] }
 
 [profile.release]
@@ -76,4 +81,6 @@ opt-level = 3
 [profile.dev.package.aes]
 opt-level = 3
 [profile.dev.package.num-bigint]
+opt-level = 3
+[profile.dev.package.rqrr]
 opt-level = 3

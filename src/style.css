@@ -10,3 +10,8 @@
 window.picker-window { background: none; }
 .picker listview { background: none; }
 .ask-title { font-size: 20px; font-weight: 700; }
+.code { font-family: monospace; font-size: 17px; letter-spacing: 1px; }
+.code.late { color: @error_color; }
+.camera { border-radius: 12px; background: black; }
+.step-number { border-radius: 99px; min-width: 24px; min-height: 24px; font-weight: 700; background: alpha(currentColor, .12); }
+.code-button { padding: 2px 6px; margin: 0 -6px 0 0; }

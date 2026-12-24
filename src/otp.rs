@@ -3,12 +3,14 @@
 use hmac::{Hmac, Mac};
 use zeroize::Zeroizing;
 
+#[derive(PartialEq)]
 enum Hash {
     Sha1,
     Sha256,
     Sha512,
 }
 
+#[derive(PartialEq)]
 pub struct Otp {
     key: Zeroizing<Vec<u8>>,
     hash: Hash,

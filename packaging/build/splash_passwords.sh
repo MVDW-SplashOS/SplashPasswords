@@ -17,3 +17,5 @@ install -v -D -m644 data/splashpasswords.portal /usr/share/xdg-desktop-portal/po
 
 # an older cache would hide the icon
 gtk4-update-icon-cache -qtf /usr/share/icons/hicolor
+# otpauth: addresses
+update-desktop-database -q /usr/share/applications

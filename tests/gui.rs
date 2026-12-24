@@ -1,4 +1,4 @@
-//! The windows on a display without anybody at it: `gui [vault|logins|ask]`.
+//! The windows on a display without anybody at it: `gui [vault|logins|codes|screen|ask]`.
 //! `SPLASH_SHOTS=<dir>` keeps pictures.
 
 use adw::prelude::*;
@@ -315,6 +315,252 @@ fn logins(a: &Rc<App>, _: &std::path::Path) {
     assert!(until(1000, || a.picker.borrow().is_none()));
 }
 
+/// A picture of a QR code, as a website shows it.
+fn qr(path: &std::path::Path, text: &str) {
+    let q = qrcode::QrCode::new(text).unwrap();
+    let (n, dot) = (q.width(), 6);
+    let c = q.to_colors();
+    let side = (n + 8) * dot;
+    let mut data = Vec::new();
+    for i in 0..side * side {
+        let (x, y) = ((i % side) / dot, (i / side) / dot);
+        let dark = (4..n + 4).contains(&x) && (4..n + 4).contains(&y) && c[(y - 4) * n + x - 4] == qrcode::Color::Dark;
+        data.extend([if dark { 0u8 } else { 255 }; 3]);
+    }
+    gdk::MemoryTexture::new(side as i32, side as i32, gdk::MemoryFormat::R8g8b8, &glib::Bytes::from_owned(data), side * 3).save_to_png(path).unwrap();
+}
+
+/// The accounts of `tests/export.py`: made by another protobuf than ours.
+const GOOGLE: [&str; 2] = [
+    "otpauth-migration://offline?data=CjMKEmdvb2dsZSBzZWNyZXQgMDAwMRIPbWF4QGV4YW1wbGUub3JnGgZHb29nbGUgASgBMAIKQAoSbWljcm9zb2Z0IHNlY3JldCAyEhlNaWNyb3NvZnQ6bWF4QGV4YW1wbGUub3JnGglNaWNyb3NvZnQgASgBMAIKKwoKSGVsbG8h3q2%2B7xIPbWF4QGV4YW1wbGUub3JnGgZHaXRIdWIgASgBMAIQARgCKOvlkMX%2F%2F%2F%2F%2F%2FwE%3D",
+    "otpauth-migration://offline?data=CkYKHmEgbG9uZ2VyIHNlY3JldCwgZm9yIFNIQS01MTIg%2FxIUbWF4K3Nob3BAZXhhbXBsZS5vcmcaCEJpZyBTaG9wIAMoAjACEAEYAiABKOvlkMX%2F%2F%2F%2F%2F%2FwE%3D",
+];
+
+fn codes(a: &Rc<App>, dir: &std::path::Path) {
+    filled(a);
+    // a login that waits for its code
+    a.core.edit(|d| d.logins.push(login("ms", "Microsoft", "max@example.org", "https://login.live.com"))).unwrap();
+    let w = a.open();
+    settle(400);
+    w.show_codes(true);
+    settle(200);
+    assert_eq!(w.shown(), [("m1".to_string(), "GitHub".to_string())]);
+    let tag = |x: &splash_passwords::authenticator::Adder| x.nav.visible_page().and_then(|p| p.tag()).unwrap_or_default().to_string();
+    let rows = |x: &splash_passwords::authenticator::Adder| x.found.borrow().iter().map(|(f, on)| (f.name(), *on)).collect::<Vec<_>>();
+
+    // from Google, in two pictures
+    let x = w.add_code();
+    settle(400);
+    shot(&w.window, "code-add");
+    let pictures = [dir.join("one.png"), dir.join("two.png")];
+    for (p, t) in pictures.iter().zip(GOOGLE) {
+        qr(p, t);
+    }
+    x.scan_files(vec![pictures[0].clone()]);
+    assert!(until(8000, || tag(&x) == "found"));
+    settle(400);
+    assert_eq!(rows(&x), [("Google (max@example.org)".to_string(), true), ("Microsoft (max@example.org)".into(), true), ("GitHub (max@example.org)".into(), false)]);
+    assert!(find::<adw::Banner>(&x.nav, &|b| b.is_mapped() && b.is_revealed()).unwrap().title().contains("1 of 2"));
+    shot(&w.window, "code-found");
+    press(&w.window, "Next QR Code");
+    x.scan_files(vec![pictures[1].clone()]);
+    assert!(until(8000, || tag(&x) == "found" && x.found.borrow().len() == 4));
+    settle(400);
+    assert!(find::<adw::Banner>(&x.nav, &|b| b.is_mapped() && b.is_revealed()).is_none());
+    assert_eq!(x.save.label().unwrap(), "Add 3 Codes");
+    x.save.emit_clicked();
+    settle(500);
+    shot(&w.window, "code-delete");
+    press(&w.window, "Delete Them");
+    assert!(pictures.iter().all(|p| !p.exists()));
+    settle(200);
+    assert_eq!(w.shown().iter().map(|s| s.1.as_str()).collect::<Vec<_>>(), ["Big Shop", "GitHub", "Google", "Microsoft"]);
+    let own = a.core.with(|v| v.data.logins.clone()).unwrap();
+    assert!(own.iter().any(|l| l.id == "ms" && !l.totp.is_empty()), "with the login that was there");
+    assert_eq!(own.len(), 5);
+
+    // copied from the list
+    find::<gtk::Button>(&w.list, &|b| b.has_css_class("code-button")).unwrap().emit_clicked();
+    let got: Rc<RefCell<Option<String>>> = Rc::default();
+    until(300, || false);
+    let g = got.clone();
+    w.window.clipboard().read_text_async(gio::Cancellable::NONE, move |t| {
+        g.replace(t.ok().flatten().map(|t| t.to_string()));
+    });
+    assert!(until(2000, || got.borrow().as_ref().is_some_and(|t| t.len() == 8)), "{:?}", got.borrow());
+
+    // one that is only a code has no password to show, and is not given away
+    w.choose(2);
+    settle(300);
+    let d = w.detail.borrow().clone().unwrap();
+    assert!(!d.password.is_visible() && d.code.is_visible());
+    drop(d);
+    shot(&w.window, "codes");
+    let mut l = own.iter().find(|l| l.title == "Google").unwrap().clone();
+    l.urls = vec!["https://google.com".into()];
+    let id = l.id.clone();
+    a.core.edit(|d| *d.logins.iter_mut().find(|x| x.id == id).unwrap() = l).unwrap();
+    let wanted = Wanted { client: Client { id: "/usr/bin/x".into(), name: "X".into(), browser: false, lasting: true }, host: "google.com".into(), user: None };
+    assert!(keyring::candidates(&a.core, &wanted).is_empty());
+    assert!(a.core.with(|v| v.web().iter().all(|x| x.login != id)).unwrap());
+
+    // the camera: a file that is all it sees
+    let see = dir.join("see.jpg");
+    std::fs::copy("tests/qr.jpg", &see).unwrap();
+    std::env::set_var("SPLASH_CAMERA_PICTURE", &see);
+    let x = w.add_code();
+    settle(200);
+    x.nav.push_by_tag("camera");
+    assert!(until(8000, || tag(&x) == "found"), "{}", x.hint.label());
+    assert_eq!(rows(&x), [("Mail (max@example.org)".to_string(), true)]);
+    // (not back to the camera, that sees it again)
+    x.nav.pop();
+    settle(600);
+    assert_eq!(tag(&x), "start");
+    // one of two: it goes on looking, or does without the other
+    qr(&dir.join("x.png"), GOOGLE[1]);
+    let t = gdk::Texture::from_filename(dir.join("x.png")).unwrap();
+    let mut rgba = vec![0; (t.width() * t.height() * 4) as usize];
+    t.download(&mut rgba, t.width() as usize * 4);
+    let rgb = rgba.chunks(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let p = splash_v4l::picture::Rgb { width: t.width() as usize, height: t.height() as usize, stride: t.width() as usize * 3, data: rgb };
+    std::fs::write(&see, splash_v4l::picture::jpeg(&p, 90).unwrap()).unwrap();
+    x.nav.push_by_tag("camera");
+    assert!(until(8000, || x.enough.is_mapped()));
+    assert!(x.hint.label().contains("1 of 2"));
+    shot(&w.window, "code-camera");
+    x.enough.emit_clicked();
+    settle(600);
+    assert_eq!((tag(&x).as_str(), x.found.borrow().len()), ("found", 2));
+    x.nav.pop();
+    // Microsoft's own one, and none
+    let bad = dir.join("bad.png");
+    qr(&bad, "phonefactor://activate_account?code=1&url=https%3A%2F%2Fexample.org");
+    x.scan_files(vec![bad.clone()]);
+    let toast = |t: &str| until(8000, || find::<gtk::Label>(&w.window, &|l| l.is_mapped() && l.label().contains(t)).is_some());
+    assert!(toast("different authenticator app"));
+    settle(500);
+    shot(&w.window, "code-other-app");
+    press(&w.window, "OK");
+
+    // typed
+    x.key.set_text("not a key!");
+    x.type_it.emit_clicked();
+    assert!(x.key.has_css_class("error"));
+    x.key.set_text("mfrg gzdf mztw q2lk");
+    x.type_it.emit_clicked();
+    assert!(!x.key.has_css_class("error") && x.name.text().is_empty());
+    x.name.set_text("Forum");
+    x.type_it.emit_clicked();
+    settle(400);
+    assert!(w.shown().iter().any(|s| s.1 == "Forum"));
+
+    for (t, name) in [("google", "code-google"), ("microsoft", "code-microsoft")] {
+        let x = w.add_code();
+        settle(200);
+        x.nav.push_by_tag(t);
+        settle(500);
+        shot(&w.window, name);
+        x.dialog.force_close();
+        settle(300);
+    }
+
+    // into the field of a login
+    let e = w.edit(Some(login("n", "Router", "admin", "http://192.168.1.1")));
+    settle(300);
+    find::<gtk::Button>(&e.totp, &|b| b.tooltip_text().is_some_and(|t| t.contains("QR"))).unwrap().emit_clicked();
+    settle(400);
+    let over = w.over.borrow().clone().unwrap();
+    shot(&w.window, "code-field");
+    let key = find::<adw::PasswordEntryRow>(&over, &|r| r.title() == "Key").unwrap();
+    key.set_text("otpauth://totp/Router?secret=MFRGGZDFMZTWQ2LK");
+    press(&over, "Add");
+    settle(300);
+    assert!(e.totp.text().starts_with("otpauth://totp/Router"));
+    e.dialog.force_close();
+    settle(200);
+
+    // an address from a website, when it is locked
+    a.core.lock();
+    settle(300);
+    a.command(&["otpauth://totp/Web:max?secret=GEZDGNBVGY3TQOJQ&issuer=Web".into()]);
+    settle(300);
+    assert!(find::<adw::SwitchRow>(&w.window, &|r| r.title() == "Web").is_none());
+    w.unlock.password.set_text(PASSWORD);
+    w.unlock.press();
+    assert!(until(5000, || find::<adw::SwitchRow>(&w.window, &|r| r.is_mapped() && r.title() == "Web").is_some()));
+    // nothing is kept when it is not wanted
+    let n = a.core.logins().len();
+    a.core.lock();
+    settle(400);
+    assert!(w.dialog.borrow().is_none());
+    glib::MainContext::default().block_on(a.core.open(Secret::new(PASSWORD.into()))).ok().unwrap();
+    settle(300);
+    assert_eq!(a.core.logins().len(), n);
+
+    // typed by the picker: Enter is the code
+    let p = glib::MainContext::default().block_on(a.pick(false)).unwrap();
+    settle(300);
+    p.search.set_text("forum");
+    assert!(until(1000, || p.list.row_at_index(1).is_none()));
+    let on = |x: What| p.buttons.iter().find(|b| b.0 == x).unwrap().1.is_sensitive();
+    assert!(on(What::Code) && !on(What::Password) && !on(What::Both) && !on(What::User));
+    shot(&p.window, "code-picker");
+    let typed: Rc<RefCell<String>> = Rc::default();
+    let t = typed.clone();
+    p.typed.replace(Some(Box::new(move |parts| if let [Part::Text(x)] = parts {
+        t.replace(x.to_string());
+    })));
+    p.key(gdk::Key::Return, gdk::ModifierType::empty());
+    assert!(until(1000, || typed.borrow().len() == 6));
+    w.window.set_default_size(380, 600);
+    settle(300);
+    shot(&w.window, "codes-narrow");
+    w.window.close();
+    settle(200);
+}
+
+/// A QR code in another window, behind this one. Only on Wayland, with a
+/// compositor that has wlr-screencopy.
+fn screen(a: &Rc<App>, dir: &std::path::Path) {
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return eprintln!("no Wayland: skipped");
+    }
+    filled(a);
+    let w = a.open();
+    settle(600);
+    let x = w.add_code();
+    settle(400);
+    x.scan_screen();
+    let said = |t: &str| find::<gtk::Label>(&w.window, &|l| l.is_mapped() && l.label().contains(t)).is_some();
+    assert!(until(8000, || said("No QR code")));
+    assert!(w.window.is_visible());
+    x.dialog.force_close();
+    w.window.set_visible(false);
+    let path = dir.join("web.png");
+    qr(&path, "otpauth://totp/Web:max?secret=GEZDGNBVGY3TQOJQ&issuer=Web");
+    let web = gtk::Window::builder().application(&a.app).title("A website").default_width(400).default_height(400).child(&gtk::Picture::for_filename(&path)).build();
+    web.present();
+    settle(600);
+    w.window.present();
+    settle(600);
+    let x = w.add_code();
+    settle(400);
+    x.scan_screen();
+    let mut hidden = false;
+    assert!(until(9000, || !w.window.is_visible()) || !x.found.borrow().is_empty());
+    hidden |= !w.window.is_visible();
+    assert!(until(9000, || !x.found.borrow().is_empty() && w.window.is_visible()));
+    eprintln!("behind this window: {hidden}");
+    settle(500);
+    assert_eq!(x.found.borrow()[0].0.name(), "Web (max)");
+    assert!(x.dialog.is_mapped(), "the dialog is still there");
+    shot(&w.window, "code-screen");
+    web.destroy();
+    w.window.close();
+    settle(300);
+}
+
 fn ask(a: &Rc<App>, _: &std::path::Path) {
     filled(a);
     a.core.lock();
@@ -387,7 +633,7 @@ fn main() {
     app.connect_activate(|_| {});
     strict();
     app.register(gio::Cancellable::NONE).unwrap();
-    let mut tests: Vec<(&str, fn(&Rc<App>, &std::path::Path))> = vec![("vault", vault), ("logins", logins), ("ask", ask)];
+    let mut tests: Vec<(&str, fn(&Rc<App>, &std::path::Path))> = vec![("vault", vault), ("logins", logins), ("codes", codes), ("screen", screen), ("ask", ask)];
     tests.retain(|t| which.is_empty() || which.iter().any(|w| w == t.0));
     for (name, f) in tests {
         eprintln!("--- {name}");

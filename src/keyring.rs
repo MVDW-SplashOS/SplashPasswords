@@ -759,7 +759,7 @@ pub fn take_fd(call: &gio::DBusMethodInvocation, handle: &glib::Variant) -> Opti
 
 /// The logins for a host, the best ones first.
 pub fn candidates(core: &Core, wanted: &Wanted) -> Vec<(String, Login)> {
-    let mut all: Vec<(u8, String, Login)> = core.logins().into_iter().map(|(m, l)| (l.fits(&wanted.host), m, l)).filter(|(n, _, l)| *n > 0 && wanted.user.as_ref().is_none_or(|u| *u == l.username)).collect();
+    let mut all: Vec<(u8, String, Login)> = core.logins().into_iter().map(|(m, l)| (l.fits(&wanted.host), m, l)).filter(|(n, _, l)| *n > 0 && !l.only_code() && wanted.user.as_ref().is_none_or(|u| *u == l.username)).collect();
     all.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.name().to_lowercase().cmp(&b.2.name().to_lowercase())));
     all.into_iter().map(|(_, m, l)| (m, l)).collect()
 }

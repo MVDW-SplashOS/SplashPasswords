@@ -64,6 +64,11 @@ impl Login {
         self.hosts().map(|h| if www(&h) == www(wanted) { 2 } else { (site(&h) == site(wanted)) as u8 }).max().unwrap_or(0)
     }
 
+    /// It has one-time codes, and no password: nothing to sign in with yet.
+    pub fn only_code(&self) -> bool {
+        !self.totp.is_empty() && self.password.as_ref().is_some_and(|p| p.is_empty())
+    }
+
     pub fn matches(&self, search: &str) -> bool {
         let all = format!("{} {} {}", self.title, self.username, self.urls.join(" ")).to_lowercase();
         search.to_lowercase().split_whitespace().all(|w| all.contains(w))

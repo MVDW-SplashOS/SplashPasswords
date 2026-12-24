@@ -2,6 +2,7 @@
 //! next to it.
 
 use crate::ask::{letter, PasswordBox};
+use crate::authenticator::{scan_button, Adder};
 use crate::core::{Core, State};
 use crate::login::{self, Login};
 use crate::managers::CANCELLED;
@@ -31,6 +32,12 @@ pub struct Window {
     split: adw::NavigationSplitView,
     pub search: gtk::SearchEntry,
     pub filter: gtk::DropDown,
+    /// the list has the one-time codes instead
+    pub codes: gtk::ToggleButton,
+    passwords: gtk::ToggleButton,
+    /// the codes that are in sight
+    live: Rc<RefCell<Vec<(glib::WeakRef<gtk::Label>, glib::WeakRef<gtk::Label>, Otp)>>>,
+    clock: RefCell<Option<glib::SourceId>>,
     filters: RefCell<Vec<Option<String>>>,
     rows: gio::ListStore,
     pub list: gtk::ListView,
@@ -42,6 +49,8 @@ pub struct Window {
     toasts: adw::ToastOverlay,
     filling: Cell<bool>,
     pub dialog: RefCell<Option<adw::Dialog>>,
+    pub over: RefCell<Option<adw::Dialog>>,
+    waits: RefCell<Option<Secret>>,
 }
 
 /// One login.
@@ -56,12 +65,25 @@ pub struct Detail {
     otp: RefCell<Option<Otp>>,
 }
 
+impl Drop for Window {
+    fn drop(&mut self) {
+        if let Some(c) = self.clock.take() {
+            c.remove();
+        }
+    }
+}
+
 impl Drop for Detail {
     fn drop(&mut self) {
         if let Some(c) = self.clock.take() {
             c.remove();
         }
     }
+}
+
+/// `123 456`
+fn spaced(code: &str) -> String {
+    if code.len() == 6 { format!("{} {}", &code[..3], &code[3..]) } else { code.to_string() }
 }
 
 fn dots(shown: Option<&str>) -> String {
@@ -84,6 +106,14 @@ pub fn copy_secret(near: &impl IsA<gtk::Widget>, text: &str) {
     });
 }
 
+/// The code of now, and how long it is good.
+fn tell(code: &gtk::Label, left: &gtk::Label, o: &Otp) {
+    let (c, n) = o.now();
+    code.set_label(&spaced(&c));
+    left.set_label(&format!("{n} s"));
+    if n <= 5 { code.add_css_class("late") } else { code.remove_css_class("late") }
+}
+
 impl Window {
     pub fn new(app: &adw::Application, core: &Rc<Core>) -> Rc<Window> {
         let window = adw::ApplicationWindow::builder().application(app).title("Passwords").default_width(860).default_height(620).width_request(360).height_request(400).icon_name(APP_ID).build();
@@ -94,11 +124,17 @@ impl Window {
 
         // the list
         let add = ui::icon_button("list-add-symbolic", "New Login");
+        let passwords = gtk::ToggleButton::builder().label("Passwords").active(true).build();
+        let codes = gtk::ToggleButton::builder().label("Codes").group(&passwords).build();
+        let which = gtk::Box::builder().homogeneous(true).css_classes(["linked"]).build();
+        which.append(&passwords);
+        which.append(&codes);
         let menu = gio::Menu::new();
         let first = gio::Menu::new();
         first.append(Some("Connect a Password Manager…"), Some("win.connect"));
         first.append(Some("Sync Now"), Some("win.sync"));
         first.append(Some("Import From a File…"), Some("win.import"));
+        first.append(Some("Add a One-Time Code…"), Some("win.add-code"));
         menu.append_section(None, &first);
         let second = gio::Menu::new();
         second.append(Some("Lock"), Some("win.lock"));
@@ -111,15 +147,20 @@ impl Window {
         let search = gtk::SearchEntry::builder().placeholder_text("Search").hexpand(true).build();
         let filter = gtk::DropDown::from_strings(&["Everything"]);
         let top = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(8).margin_end(8).margin_bottom(6).build();
+        top.append(&which);
         top.append(&search);
         top.append(&filter);
         let rows = gio::ListStore::new::<glib::BoxedAnyObject>();
         let select = gtk::SingleSelection::builder().model(&rows).autoselect(false).can_unselect(true).build();
         let factory = gtk::SignalListItemFactory::new();
-        factory.connect_bind(|_, item| {
+        let live: Rc<RefCell<Vec<(glib::WeakRef<gtk::Label>, glib::WeakRef<gtk::Label>, Otp)>>> = Rc::default();
+        let (in_sight, on) = (live.clone(), codes.clone());
+        let me: Rc<RefCell<std::rc::Weak<Window>>> = Rc::default();
+        let of = me.clone();
+        factory.connect_bind(move |_, item| {
             let item = item.downcast_ref::<gtk::ListItem>().expect("a row");
             let o = item.item().and_downcast::<glib::BoxedAnyObject>().expect("a login");
-            let (_, l) = &*o.borrow::<Row>();
+            let (m, l) = &*o.borrow::<Row>();
             let row = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).build();
             row.append(&letter(l, false));
             let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).build();
@@ -129,7 +170,29 @@ impl Window {
             if !under.is_empty() {
                 text.append(&label(&under, &["dim-label", "caption"]));
             }
+            text.set_hexpand(true);
             row.append(&text);
+            if on.is_active() {
+                let now = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).build();
+                let (code, left) = (gtk::Label::builder().xalign(1.0).css_classes(["code"]).build(), gtk::Label::builder().xalign(1.0).css_classes(["dim-label", "caption", "numeric"]).build());
+                now.append(&code);
+                now.append(&left);
+                let copy = gtk::Button::builder().child(&now).tooltip_text("Copy the Code").css_classes(["flat", "code-button"]).build();
+                let (of, m, id) = (of.clone(), m.clone(), l.id.clone());
+                copy.connect_clicked(move |_| if let Some(w) = of.borrow().upgrade() {
+                    w.copy_code(&m, &id);
+                });
+                row.append(&copy);
+                match Otp::parse(&l.totp) {
+                    // (its manager wants the password again first)
+                    Some(_) if l.careful => code.set_label("••• •••"),
+                    Some(o) => {
+                        tell(&code, &left, &o);
+                        in_sight.borrow_mut().push((code.downgrade(), left.downgrade(), o));
+                    }
+                    None => left.set_label("Not understood"),
+                }
+            }
             item.set_child(Some(&row));
         });
         factory.connect_unbind(|_, item| item.downcast_ref::<gtk::ListItem>().expect("a row").set_child(gtk::Widget::NONE));
@@ -156,7 +219,8 @@ impl Window {
         toasts.set_child(Some(&pages));
         window.set_content(Some(&toasts));
 
-        let w = Rc::new(Window { window, core: core.clone(), pages, unlock, split, search, filter, filters: RefCell::default(), rows, list, select, empty, status, side, detail: RefCell::default(), toasts, filling: Cell::new(false), dialog: RefCell::default() });
+        let w = Rc::new(Window { window, core: core.clone(), pages, unlock, split, search, filter, codes, passwords, live, clock: RefCell::default(), filters: RefCell::default(), rows, list, select, empty, status, side, detail: RefCell::default(), toasts, filling: Cell::new(false), dialog: RefCell::default(), over: RefCell::default(), waits: RefCell::default() });
+        me.replace(Rc::downgrade(&w));
         w.show_nothing();
         w.refresh();
         let me = Rc::downgrade(&w);
@@ -177,9 +241,9 @@ impl Window {
         w.select.connect_selected_notify(move |_| f());
         let f = with(|w| w.split.set_show_content(w.detail.borrow().is_some()));
         w.list.connect_activate(move |_, _| f());
-        let f = with(|w| {
-            w.edit(None);
-        });
+        let f = with(|w| w.turn());
+        w.codes.connect_toggled(move |_| f());
+        let f = with(|w| w.add());
         add.connect_clicked(move |_| f());
         for (name, keys, f) in [
             ("lock", &["<Ctrl>l"][..], with(|w| w.core.lock())),
@@ -188,7 +252,10 @@ impl Window {
             ("import", &[], with(|w| w.import())),
             ("preferences", &["<Ctrl>comma"], with(|w| w.preferences())),
             ("new", &["<Ctrl>n"], with(|w| if w.core.state() == State::Open {
-                w.edit(None);
+                w.add();
+            })),
+            ("add-code", &[], with(|w| if w.core.state() == State::Open {
+                w.add_code();
             })),
             ("find", &["<Ctrl>f"], with(|w| {
                 w.search.grab_focus();
@@ -227,16 +294,17 @@ impl Window {
             self.unlock.why.set_label("Your password opens the logins of all your managers");
         }
         self.pages.set_visible_child_name(if open { "open" } else { "locked" });
-        for a in ["lock", "sync", "import", "preferences"] {
+        for a in ["lock", "sync", "import", "preferences", "add-code"] {
             if let Some(a) = self.window.lookup_action(a).and_downcast::<gio::SimpleAction>() {
                 a.set_enabled(open);
             }
         }
         if !open {
             // nothing of it stays in the window
-            if let Some(d) = self.dialog.take() {
+            for d in [self.over.take(), self.dialog.take()].into_iter().flatten() {
                 d.force_close();
             }
+            self.live.borrow_mut().clear();
             self.search.set_text("");
             self.rows.remove_all();
             self.show_nothing();
@@ -266,6 +334,9 @@ impl Window {
             self.filling.set(false);
         }
         self.fill();
+        if let Some(text) = self.waits.take() {
+            self.heard(text);
+        }
     }
 
     /// The list, by the search and the filter.
@@ -274,6 +345,11 @@ impl Window {
         let filter = self.filters.borrow().get(self.filter.selected() as usize).cloned().flatten();
         let mut all: Vec<Row> = self.core.logins();
         let any = !all.is_empty();
+        let codes = self.codes.is_active();
+        if codes {
+            all.retain(|(_, l)| !l.totp.is_empty());
+        }
+        let any = any && (!codes || !all.is_empty());
         all.retain(|(m, l)| filter.as_ref().is_none_or(|f| f == m) && l.matches(&text));
         all.sort_by_cached_key(|(m, l)| (l.name().to_lowercase(), l.username.clone(), m.clone()));
         let was = self.detail.borrow().as_ref().map(|d| (d.manager.clone(), d.login.clone()));
@@ -290,6 +366,11 @@ impl Window {
             self.status.set_title("Nothing Found");
             self.status.set_description(None);
             self.status.set_child(gtk::Widget::NONE);
+        } else if codes {
+            self.status.set_icon_name(Some("alarm-symbolic"));
+            self.status.set_title("No Codes Yet");
+            self.status.set_description(Some("The six digits that websites ask for after your password. Codes that your password managers have show up here too."));
+            self.status.set_child(Some(&gtk::Button::builder().label("Add a Code…").action_name("win.add-code").halign(gtk::Align::Center).css_classes(["pill", "suggested-action"]).build()));
         } else {
             self.status.set_icon_name(Some("dialog-password-symbolic"));
             self.status.set_title("No Logins Yet");
@@ -304,6 +385,60 @@ impl Window {
                 Some(_) => self.chosen(),
                 None => self.show_nothing(),
             }
+        }
+    }
+
+    /// The passwords, or the codes.
+    pub fn show_codes(&self, on: bool) {
+        if on { self.codes.set_active(true) } else { self.passwords.set_active(true) }
+    }
+
+    fn turn(self: &Rc<Self>) {
+        if let Some(c) = self.clock.take() {
+            c.remove();
+        }
+        if self.codes.is_active() {
+            let me = Rc::downgrade(self);
+            self.clock.replace(Some(glib::timeout_add_seconds_local(1, move || {
+                let Some(w) = me.upgrade() else { return glib::ControlFlow::Break };
+                w.live.borrow_mut().retain(|(code, left, o)| match (code.upgrade(), left.upgrade()) {
+                    (Some(c), Some(l)) => {
+                        tell(&c, &l, o);
+                        true
+                    }
+                    _ => false,
+                });
+                glib::ControlFlow::Continue
+            })));
+        } else {
+            self.live.borrow_mut().clear();
+        }
+        // (the rows are made anew: they look different)
+        self.fill();
+    }
+
+    fn add(self: &Rc<Self>) {
+        if self.codes.is_active() {
+            self.add_code();
+        } else {
+            self.edit(None);
+        }
+    }
+
+    pub fn add_code(self: &Rc<Self>) -> Rc<Adder> {
+        let a = Adder::new(self, None);
+        self.dialog.replace(Some(a.dialog.clone()));
+        a.dialog.present(Some(&self.window));
+        a
+    }
+
+    /// An address from a website or an app that reads QR codes. It waits until
+    /// Passwords is open.
+    pub fn heard(self: &Rc<Self>, text: Secret) {
+        if self.core.state() == State::Open {
+            self.add_code().heard(vec![text], crate::authenticator::Place::Other);
+        } else {
+            self.waits.replace(Some(text));
         }
     }
 
@@ -370,6 +505,7 @@ impl Window {
         let show = gtk::ToggleButton::builder().icon_name("view-reveal-symbolic").tooltip_text("Show").valign(gtk::Align::Center).css_classes(["flat"]).build();
         password.add_suffix(&show);
         password.add_suffix(&copy("password"));
+        password.set_visible(!l.only_code());
         group.add(&password);
         let code = row("One-Time Code", "");
         code.add_css_class("one-time-row");
@@ -418,7 +554,8 @@ impl Window {
         view.set_content(Some(&page));
         let page = adw::NavigationPage::builder().title(l.name()).child(&view).build();
         self.split.set_content(Some(&page));
-        let otp = Otp::parse(&l.totp);
+        // (a careful one is only shown when the password was given again)
+        let otp = Otp::parse(&l.totp).filter(|_| !l.careful);
         let d = Rc::new(Detail { manager, login: l, page, password, show, code, clock: RefCell::default(), otp: RefCell::new(otp) });
         self.detail.replace(Some(d.clone()));
         d.tick();
@@ -486,6 +623,21 @@ impl Window {
         );
     }
 
+    /// From the list.
+    fn copy_code(self: &Rc<Self>, manager: &str, id: &str) {
+        let (me, m, id) = (self.clone(), manager.to_string(), id.to_string());
+        glib::spawn_future_local(async move {
+            match me.core.secrets(&m, &id).await {
+                Ok((_, t)) => if let Some(o) = Otp::parse(&t) {
+                    copy_secret(&me.window, &o.now().0);
+                    me.toast(&format!("Code copied, for {} seconds", FORGET.as_secs()));
+                },
+                Err(e) if e == CANCELLED => {}
+                Err(e) => me.toast(&e),
+            }
+        });
+    }
+
     fn sync(self: &Rc<Self>) {
         for m in self.core.with(|v| v.data.managers.clone()).unwrap_or_default() {
             let me = self.clone();
@@ -535,25 +687,31 @@ impl Window {
             })
         });
         match done {
-            Ok(n) => {
-                let d = adw::AlertDialog::new(Some(&format!("{n} Logins Imported")), Some("The file still has your passwords in it, and anybody who has the file can read them. Delete it now?"));
-                d.add_response("keep", "Keep It");
-                d.add_response("delete", "Delete It");
-                d.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-                d.set_default_response(Some("delete"));
-                let (me, path) = (Rc::downgrade(self), path.to_path_buf());
-                d.connect_response(None, move |_, r| {
-                    if r == "delete" {
-                        if let (Err(e), Some(w)) = (std::fs::remove_file(&path), me.upgrade()) {
-                            w.toast(&e.to_string());
-                        }
-                    }
-                });
-                self.dialog.replace(Some(d.clone().upcast()));
-                d.present(Some(&self.window));
-            }
+            Ok(n) => self.offer_to_delete(&format!("{n} Logins Imported"), "The file still has your passwords in it, and anybody who has the file can read them. Delete it now?", vec![path.to_path_buf()]),
             Err(e) => self.toast(&e),
         }
+    }
+
+    /// Files that have secrets in them.
+    pub fn offer_to_delete(self: &Rc<Self>, title: &str, text: &str, files: Vec<std::path::PathBuf>) {
+        let d = adw::AlertDialog::new(Some(title), Some(text));
+        let (keep, delete) = if files.len() > 1 { ("Keep Them", "Delete Them") } else { ("Keep It", "Delete It") };
+        d.add_response("keep", keep);
+        d.add_response("delete", delete);
+        d.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        d.set_default_response(Some("delete"));
+        let me = Rc::downgrade(self);
+        d.connect_response(None, move |_, r| {
+            if r == "delete" {
+                for path in &files {
+                    if let (Err(e), Some(w)) = (std::fs::remove_file(path), me.upgrade()) {
+                        w.toast(&e.to_string());
+                    }
+                }
+            }
+        });
+        self.dialog.replace(Some(d.clone().upcast()));
+        d.present(Some(&self.window));
     }
 
     // ---- a login of one's own ----
@@ -673,10 +831,11 @@ impl Detail {
     fn tick(&self) {
         if let Some(o) = &*self.otp.borrow() {
             let (code, left) = o.now();
-            let code = if code.len() == 6 { format!("{} {}", &code[..3], &code[3..]) } else { code };
-            self.code.set_subtitle(&code);
+            self.code.set_subtitle(&spaced(&code));
             self.code.set_title(&format!("One-Time Code · {left} s"));
             self.code.set_visible(true);
+        } else if self.login.careful {
+            self.code.set_subtitle("••• •••");
         } else if self.code.is_visible() {
             self.code.set_subtitle("Its key is not understood");
         }
@@ -727,6 +886,17 @@ impl Editor {
         let more = adw::PreferencesGroup::new();
         let totp = adw::PasswordEntryRow::builder().title("Key for One-Time Codes").text(l.totp.as_str()).build();
         let notes = adw::EntryRow::builder().title("Notes").text(l.notes.as_str()).build();
+        let scan = scan_button();
+        totp.add_suffix(&scan);
+        let (me, t) = (Rc::downgrade(w), totp.clone());
+        scan.connect_clicked(move |_| if let Some(w) = me.upgrade() {
+            let t = t.clone();
+            // (the editor stays the dialog that goes when it is locked: this
+            // one is on top of it)
+            let a = Adder::new(&w, Some(Box::new(move |key| t.set_text(&key))));
+            w.over.replace(Some(a.dialog.clone()));
+            a.dialog.present(Some(&w.window));
+        });
         more.add(&totp);
         more.add(&notes);
         let page = adw::PreferencesPage::new();
