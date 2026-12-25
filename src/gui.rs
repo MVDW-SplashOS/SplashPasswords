@@ -4,8 +4,11 @@
 use crate::ask::Windows;
 use crate::core::{Core, State};
 use crate::keyring::{self, Keyring};
+use crate::managers::CANCELLED;
+use crate::offer::{Field, Offer};
 use crate::picker::Picker;
 use crate::vault::Secret;
+use crate::wayfire::Focus;
 use crate::window::Window;
 use crate::{control, ui, wayfire, APP_ID};
 use adw::prelude::*;
@@ -25,6 +28,8 @@ pub struct App {
     pub window: RefCell<Option<Rc<Window>>>,
     pub picker: RefCell<Option<Rc<Picker>>>,
     pub keyring: RefCell<Option<Rc<Keyring>>>,
+    /// logins next to a field of another app
+    pub offer: RefCell<Option<Offer>>,
     connecting: RefCell<Option<Box<dyn Fn() -> bool>>>,
 }
 
@@ -53,13 +58,14 @@ impl App {
         ui::about!(app, APP_ID, "Passwords");
         let windows = Windows::default();
         let core = Core::new(path, Box::new(windows.clone()));
-        Rc::new(App { app: app.clone(), core, windows, window: RefCell::default(), picker: RefCell::default(), keyring: RefCell::default(), connecting: RefCell::default() })
+        Rc::new(App { app: app.clone(), core, windows, window: RefCell::default(), picker: RefCell::default(), keyring: RefCell::default(), offer: RefCell::default(), connecting: RefCell::default() })
     }
 
     /// On the bus, for other apps and Settings.
     pub fn serve(self: &Rc<Self>, bus: &gio::DBusConnection) {
         let done = Keyring::new(&self.core, bus, Box::new(self.windows.clone()), SURF.into()).and_then(|k| {
             self.keyring.replace(Some(k));
+            self.serve_fields(bus)?;
             control::serve(&self.core, bus)
         });
         match done {
@@ -116,23 +122,35 @@ impl App {
 
     /// The picker, for the window that has the focus now.
     pub async fn pick(self: &Rc<Self>, layer: bool) -> Option<Rc<Picker>> {
+        self.pick_for(layer, wayfire::focus(), None).await
+    }
+
+    /// Why nothing was typed.
+    pub fn say(&self, text: &str) {
+        if text != CANCELLED {
+            let n = gio::Notification::new("Nothing Was Typed");
+            n.set_body(Some(text));
+            self.app.send_notification(Some("typing"), &n);
+        }
+    }
+
+    /// The picker for this window, and a field of it when that is known.
+    pub async fn pick_for(self: &Rc<Self>, layer: bool, focus: Option<Focus>, field: Option<Field>) -> Option<Rc<Picker>> {
+        self.withdraw();
         let open = self.picker.borrow().clone();
         if let Some(p) = open {
             // (pressed again: it goes)
             p.window.close();
             return None;
         }
-        let focus = wayfire::focus();
         if !self.core.unlock("To type one of your logins").await {
             return None;
         }
-        let me = self.app.clone();
-        let say = Box::new(move |text: &str| {
-            let n = gio::Notification::new("Nothing Was Typed");
-            n.set_body(Some(text));
-            me.send_notification(Some("typing"), &n);
+        let me = Rc::downgrade(self);
+        let say = Box::new(move |text: &str| if let Some(a) = me.upgrade() {
+            a.say(text);
         });
-        let p = Picker::new(&self.app, &self.core, focus, layer, say);
+        let p = Picker::new(&self.app, &self.core, focus, field, layer, say);
         self.picker.replace(Some(p.clone()));
         let me = Rc::downgrade(self);
         p.closed.replace(Some(Box::new(move || {

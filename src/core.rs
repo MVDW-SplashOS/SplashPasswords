@@ -316,6 +316,14 @@ impl Core {
         Ok(s)
     }
 
+    /// The key of one-time codes, if it is known without asking anybody.
+    pub fn known_codes(&self, manager: &str, l: &Login) -> Option<Secret> {
+        if !l.totp.is_empty() {
+            return Some(l.totp.clone());
+        }
+        self.revealed.borrow().get(&(manager.to_string(), l.id.clone())).map(|(_, t)| t.clone()).filter(|t| !t.is_empty())
+    }
+
     /// Writes what changed in a manager, if it still is there.
     fn keep(&self, m: Manager, f: impl FnOnce(&mut vault::Data)) {
         let there = self.with(|v| v.data.managers.iter().any(|x| x.id == m.id)) == Some(true);

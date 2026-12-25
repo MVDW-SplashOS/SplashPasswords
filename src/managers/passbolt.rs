@@ -5,6 +5,7 @@
 //! The list comes without passwords: Passbolt writes down who read which one,
 //! and a whole team can see that. They are read one by one, when needed.
 
+use crate::login::Codes;
 use super::{run, Ask, Login, Manager, Step};
 use crate::vault::Secret;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -146,6 +147,19 @@ struct Entry {
     uri: String,
     modified_timestamp: Option<String>,
     metadata: Option<Meta>,
+    resource_type_id: String,
+}
+
+/// The kinds of entries with one-time codes. Passbolt makes their ids from
+/// their names, so they are the same on every server.
+fn codes(kind: &str) -> Codes {
+    match kind {
+        // password-description-totp, v5-default-with-totp
+        "8cca88d9-a3f6-56df-b860-3ef08de5c5c4" | "7438294d-f71c-5164-ba95-d9e60e295564" => Codes::Too,
+        // totp, v5-totp-standalone
+        "05ba5c75-504d-5ad6-819a-83af68867d86" | "bb2280b5-c4d9-569c-9337-62b307f1139c" => Codes::Only,
+        _ => Codes::Untold,
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -187,7 +201,7 @@ fn parse(json: &str) -> Result<Vec<Login>, String> {
                 urls.insert(0, e.uri);
             }
             urls.retain(|u| !u.trim().is_empty());
-            Login { id: e.id, title: e.name, username: e.username, urls, modified: super::time(e.modified_timestamp.as_deref()), ..Default::default() }
+            Login { id: e.id, title: e.name, username: e.username, urls, codes: codes(&e.resource_type_id.to_lowercase()), modified: super::time(e.modified_timestamp.as_deref()), ..Default::default() }
         })
         .collect())
 }
@@ -208,7 +222,7 @@ fn again(e: String) -> String {
 
 pub fn fetch(m: &Manager) -> Result<Vec<Login>, String> {
     let mut args = vec!["list", "resource", "--json"];
-    for c in ["id", "name", "username", "uri", "modified_timestamp", "metadata"] {
+    for c in ["id", "name", "username", "uri", "modified_timestamp", "metadata", "resource_type_id"] {
         args.extend(["--column", c]);
     }
     parse(&call(m, &args).map_err(again)?)
@@ -253,7 +267,9 @@ mod tests {
     fn answers() {
         assert!(parse("[]").unwrap().is_empty() && parse("null").unwrap().is_empty());
         assert!(parse("x").is_err());
-        let l = parse(r#"[{"id":"1","name":"Shop","username":"max","uri":"https://a.example","modified_timestamp":"2026-12-24T10:00:00Z","metadata":{"uris":["https://a.example","https://b.example"]}},{"id":"2","name":"Bare","metadata":null}]"#).unwrap();
+        let l = parse(r#"[{"id":"1","name":"Shop","username":"max","uri":"https://a.example","modified_timestamp":"2026-12-24T10:00:00Z","metadata":{"uris":["https://a.example","https://b.example"]}},{"id":"2","name":"Bare","metadata":null,"resource_type_id":"05ba5c75-504d-5ad6-819a-83af68867d86"},{"id":"3","name":"Both","resource_type_id":"7438294d-f71c-5164-ba95-d9e60e295564"}]"#).unwrap();
+        assert_eq!([l[0].codes, l[1].codes, l[2].codes], [Codes::Untold, Codes::Only, Codes::Too]);
+        assert!(l[1].only_code() && !l[2].only_code() && l[2].has_codes() && !l[0].has_codes());
         assert_eq!((l[0].title.as_str(), l[0].urls.len(), l[1].urls.len()), ("Shop", 2, 0));
         assert!(l[0].password.is_none() && l[0].modified > 0);
         let (p, o) = parse_one(r#"{"password":"p","secret":{"totp":{"secret_key":"JBSWY3DPEHPK3PXP","algorithm":"SHA256","digits":8,"period":60}}}"#).unwrap();

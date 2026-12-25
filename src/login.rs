@@ -4,6 +4,19 @@ use crate::vault::Secret;
 use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 
+/// What a manager tells of one-time codes, when it keeps their key to itself.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Codes {
+    /// nothing: they may be there or not
+    #[default]
+    Untold,
+    /// next to the password
+    Too,
+    /// there is no password
+    Only,
+}
+
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Login {
@@ -16,6 +29,8 @@ pub struct Login {
     pub urls: Vec<String>,
     /// what one-time codes are made with (a key or `otpauth://`)
     pub totp: Secret,
+    /// when `totp` is empty: its manager has to be asked
+    pub codes: Codes,
     pub notes: Secret,
     /// its manager wants the password again before it is shown
     pub careful: bool,
@@ -66,7 +81,12 @@ impl Login {
 
     /// It has one-time codes, and no password: nothing to sign in with yet.
     pub fn only_code(&self) -> bool {
-        !self.totp.is_empty() && self.password.as_ref().is_some_and(|p| p.is_empty())
+        self.codes == Codes::Only || !self.totp.is_empty() && self.password.as_ref().is_some_and(|p| p.is_empty())
+    }
+
+    /// It is known to have one-time codes.
+    pub fn has_codes(&self) -> bool {
+        !self.totp.is_empty() || self.codes != Codes::Untold
     }
 
     pub fn matches(&self, search: &str) -> bool {
@@ -128,6 +148,7 @@ pub fn from_csv(text: &str) -> Result<Vec<Login>, String> {
             totp: get(totp).into(),
             notes: get(notes).into(),
             careful: false,
+            codes: Codes::Untold,
             modified: glib::real_time() / 1_000_000,
         };
         if !l.password.as_ref().is_some_and(|p| p.is_empty()) || !l.totp.is_empty() {

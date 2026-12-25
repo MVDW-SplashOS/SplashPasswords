@@ -56,4 +56,8 @@
     <method name="Disconnect"><arg name="manager" type="s" direction="in"/><arg name="error" type="s" direction="out"/></method>
     <signal name="Step"><arg name="job" type="s"/><arg name="what" type="s"/><arg name="text" type="s"/></signal>
   </interface>
+  <interface name="com.splashos.Passwords.Fields">
+    <method name="Offer"><arg name="output" type="s" direction="in"/><arg name="x" type="i" direction="in"/><arg name="y" type="i" direction="in"/><arg name="width" type="i" direction="in"/><arg name="height" type="i" direction="in"/><arg name="page" type="s" direction="in"/><arg name="asks" type="s" direction="in"/></method>
+    <method name="Withdraw"/>
+  </interface>
 </node>

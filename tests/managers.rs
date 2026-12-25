@@ -1,6 +1,7 @@
 //! Against a real server and the makers' own tools (tests/managers.sh starts
 //! them): `cargo test --test managers -- --ignored`.
 
+use splash_passwords::login::Codes;
 use splash_passwords::managers::{Ask, Kind, Manager, Step, AGAIN};
 use splash_passwords::otp::Otp;
 use splash_passwords::vault::Secret;
@@ -93,10 +94,14 @@ fn passbolt() {
     assert!(m.connect(&fields("PB_TEST_KIT3", "x"), &me(&[])).err().unwrap().ends_with("does not know this private key"));
 
     let all = m.connect(&fields("PB_TEST_KIT", "correct horse"), &me(&[])).unwrap();
-    assert_eq!((all.len(), m.account.as_str()), (2, "grace@example.org"));
+    assert_eq!((all.len(), m.account.as_str()), (3, env("PB_TEST_MAIL").as_str()));
     let of = |t: &str| all.iter().find(|l| l.title.starts_with(t)).unwrap();
     assert_eq!((of("Example").username.as_str(), of("Example").urls[0].as_str()), ("max", "https://www.example.com/login"));
     assert!(all.iter().all(|l| l.password.is_none()), "passwords are read one by one");
+    // which ones have codes is known without reading any
+    assert_eq!([of("Example").codes, of("Shop").codes, of("Alone").codes], [Codes::Untold, Codes::Too, Codes::Only]);
+    let (password, code) = m.reveal(&of("Alone").id).unwrap();
+    assert_eq!((password.as_str(), Otp::parse(&code).unwrap().at(0).0.len()), ("", 8));
     let (password, code) = m.reveal(&of("Example").id).unwrap();
     assert_eq!((password.as_str(), code.as_str()), ("p1 é", ""));
     let (password, code) = m.reveal(&of("Shop").id).unwrap();

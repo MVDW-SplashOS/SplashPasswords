@@ -1,4 +1,4 @@
-//! The windows on a display without anybody at it: `gui [vault|logins|codes|screen|ask]`.
+//! The windows on a display without anybody at it: `gui [vault|logins|codes|screen|ask|told|offer]`.
 //! `SPLASH_SHOTS=<dir>` keeps pictures.
 
 use adw::prelude::*;
@@ -6,8 +6,9 @@ use gtk::{gdk, gio, glib};
 use splash_passwords::core::State;
 use splash_passwords::gui::App;
 use splash_passwords::keyring::{self, Choose, Wanted};
-use splash_passwords::login::Login;
+use splash_passwords::login::{Codes, Login};
 use splash_passwords::managers::{Kind, Manager};
+use splash_passwords::offer::Field;
 use splash_passwords::picker::What;
 use splash_passwords::typing::Part;
 use splash_passwords::vault::Secret;
@@ -284,6 +285,7 @@ fn logins(a: &Rc<App>, _: &std::path::Path) {
         p.typed.replace(Some(Box::new(move |parts| t.replace(parts.iter().map(|p| match p {
             Part::Text(t) => t.to_string(),
             Part::Tab => "<tab>".into(),
+            Part::All => "<all>".into(),
         }).collect()).clear())));
     };
     listen(&p);
@@ -313,6 +315,72 @@ fn logins(a: &Rc<App>, _: &std::path::Path) {
     let p = ctx.block_on(a.pick(false)).unwrap();
     p.key(gdk::Key::Escape, none);
     assert!(until(1000, || a.picker.borrow().is_none()));
+}
+
+/// Codes of a manager that only tells their key when it is asked (Passbolt).
+fn told(a: &Rc<App>, _: &std::path::Path) {
+    glib::MainContext::default().block_on(a.core.create(Secret::new(PASSWORD.into()))).unwrap();
+    let asked = |id: &str, codes| Login { password: None, codes, ..login(id, id, "max", "https://a.example") };
+    a.core
+        .edit(|d| {
+            d.managers.push(Manager { id: "p".into(), kind: Kind::Passbolt, account: "max@example.org".into(), synced: glib::real_time() / 1_000_000, ..Default::default() });
+            d.cache.insert("p".into(), vec![asked("None", Codes::Untold), asked("Only", Codes::Only), asked("Too", Codes::Too)]);
+        })
+        .unwrap();
+    let w = a.open();
+    settle(300);
+    w.show_codes(true);
+    settle(300);
+    assert_eq!(w.shown().into_iter().map(|s| s.1).collect::<Vec<_>>(), ["Only", "Too"]);
+    for (at, password) in [(0, false), (1, true)] {
+        w.select.set_selected(at);
+        settle(300);
+        let d = w.detail.borrow().clone().unwrap();
+        assert!(d.code.is_visible() && d.ask.is_visible() && d.password.is_visible() == password);
+        assert_eq!(d.code.subtitle().unwrap(), "••• •••");
+    }
+    shot(&w.window, "codes-asked");
+    w.window.close();
+    settle(100);
+}
+
+/// Logins at a field of another app.
+fn offer(a: &Rc<App>, _: &std::path::Path) {
+    let field = |host: Option<&str>, what| Field { place: (10, 200, 300, 40), host: host.map(String::from), what: Some(what), ..Default::default() };
+    let offer = |f: Field| {
+        a.withdraw();
+        a.offer(f, false);
+        settle(200);
+        a.offer.borrow().as_ref().map(|o| o.rows.len())
+    };
+    // nothing without a vault
+    assert_eq!(offer(field(Some("github.com"), What::Both)), None);
+    filled(a);
+    // two accounts and the search
+    assert_eq!(offer(field(Some("github.com"), What::Both)), Some(3));
+    shot(&a.offer.borrow().as_ref().unwrap().window, "offer");
+    // nothing fits: only the search; and nothing at all at a name alone
+    assert_eq!(offer(field(Some("github.com.evil.org"), What::Password)), Some(1));
+    assert_eq!(offer(field(Some("example.org"), What::User)), None);
+    assert_eq!(offer(field(None, What::Password)), Some(1));
+    a.withdraw();
+    // the search knows the field: the site first, and both are typed
+    let p = glib::MainContext::default().block_on(a.pick_for(false, None, Some(field(Some("weather.example"), What::Both)))).unwrap();
+    let typed: Rc<RefCell<Vec<String>>> = Rc::default();
+    let t = typed.clone();
+    p.typed.replace(Some(Box::new(move |parts| t.borrow_mut().extend(parts.iter().map(|p| match p {
+        Part::Text(t) => t.to_string(),
+        Part::Tab => "<tab>".into(),
+        Part::All => "<all>".into(),
+    })))));
+    p.key(gdk::Key::Return, gdk::ModifierType::empty());
+    assert!(until(1000, || !typed.borrow().is_empty()));
+    assert_eq!(*typed.borrow(), ["<all>", "max", "<tab>", "pw-w"]);
+    until(1000, || a.picker.borrow().is_none());
+    a.core.lock();
+    assert_eq!(offer(field(Some("github.com"), What::Both)), Some(1));
+    a.withdraw();
+    assert!(a.offer.borrow().is_none());
 }
 
 /// A picture of a QR code, as a website shows it.
@@ -633,7 +701,7 @@ fn main() {
     app.connect_activate(|_| {});
     strict();
     app.register(gio::Cancellable::NONE).unwrap();
-    let mut tests: Vec<(&str, fn(&Rc<App>, &std::path::Path))> = vec![("vault", vault), ("logins", logins), ("codes", codes), ("screen", screen), ("ask", ask)];
+    let mut tests: Vec<(&str, fn(&Rc<App>, &std::path::Path))> = vec![("vault", vault), ("logins", logins), ("codes", codes), ("screen", screen), ("ask", ask), ("told", told), ("offer", offer)];
     tests.retain(|t| which.is_empty() || which.iter().any(|w| w == t.0));
     for (name, f) in tests {
         eprintln!("--- {name}");

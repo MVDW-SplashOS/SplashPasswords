@@ -53,6 +53,7 @@ fn walk(group: GroupRef, bin: &Option<keepass::db::GroupId>, all: &mut Vec<Login
             totp: totp(&get("otp"), &get("TOTP Seed")),
             notes: get("Notes").into(),
             careful: false,
+            codes: Default::default(),
             modified: e.times.last_modification.map(|t| t.and_utc().timestamp()).unwrap_or(0),
         };
         // (a file starts with an empty group and notes without a password)

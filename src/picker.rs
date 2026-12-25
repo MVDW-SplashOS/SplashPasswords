@@ -3,7 +3,7 @@
 use crate::ask::letter;
 use crate::core::Core;
 use crate::login::{site, Login};
-use crate::managers::CANCELLED;
+use crate::offer::Field;
 use crate::otp::Otp;
 use crate::typing::{self, Part};
 use crate::wayfire::{self, Focus};
@@ -32,6 +32,8 @@ pub struct Picker {
     shown: RefCell<Vec<(String, Login)>>,
     /// what had the focus
     focus: Option<Focus>,
+    /// the field in it, when that is known
+    field: Option<Field>,
     /// (tests: instead of typing)
     pub typed: RefCell<Option<Box<dyn Fn(&[Part])>>>,
     pub closed: RefCell<Option<Box<dyn Fn()>>>,
@@ -63,7 +65,7 @@ pub fn rank(l: &Login, title: &str) -> u32 {
 const MOST: usize = 50;
 
 impl Picker {
-    pub fn new(app: &adw::Application, core: &Rc<Core>, focus: Option<Focus>, layer: bool, say: Box<dyn Fn(&str)>) -> Rc<Picker> {
+    pub fn new(app: &adw::Application, core: &Rc<Core>, focus: Option<Focus>, field: Option<Field>, layer: bool, say: Box<dyn Fn(&str)>) -> Rc<Picker> {
         let window = gtk::Window::builder().application(app).title("Passwords").decorated(false).default_width(560).css_classes(["picker-window"]).build();
         if layer && gtk4_layer_shell::is_supported() {
             window.init_layer_shell();
@@ -91,10 +93,10 @@ impl Picker {
         window.set_child(Some(&root));
 
         let title = focus.as_ref().map(|f| f.title.clone()).unwrap_or_default();
-        let mut all: Vec<(u32, String, Login)> = core.logins().into_iter().map(|(m, l)| (rank(&l, &title), m, l)).collect();
+        let mut all: Vec<(u32, String, Login)> = core.logins().into_iter().map(|(m, l)| (field.as_ref().map_or_else(|| rank(&l, &title), |f| f.rank(&l, &title)), m, l)).collect();
         all.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.name().to_lowercase().cmp(&b.2.name().to_lowercase())));
         let all = all.into_iter().map(|(_, m, l)| (m, l)).collect();
-        let p = Rc::new(Picker { window, search, list, buttons, core: core.clone(), all, shown: RefCell::default(), focus, typed: RefCell::default(), closed: RefCell::default(), say });
+        let p = Rc::new(Picker { window, search, list, buttons, core: core.clone(), all, shown: RefCell::default(), focus, field, typed: RefCell::default(), closed: RefCell::default(), say });
         p.fill();
 
         let me = Rc::downgrade(&p);
@@ -187,7 +189,11 @@ impl Picker {
 
     /// What Enter types.
     fn usual(&self) -> What {
-        if self.selected().is_some_and(|(_, l)| l.only_code()) { What::Code } else { What::Password }
+        match (self.selected(), self.field.as_ref().and_then(|f| f.what)) {
+            (Some((_, l)), _) if l.only_code() => What::Code,
+            (Some((_, l)), Some(w)) if !l.username.is_empty() => w,
+            _ => What::Password,
+        }
     }
 
     fn light(&self) {
@@ -200,7 +206,7 @@ impl Picker {
                 What::User => !l.username.is_empty(),
                 What::Both => !l.username.is_empty() && !l.only_code(),
                 // (a manager may only tell when it is asked)
-                What::Code => !l.totp.is_empty() || l.password.is_none(),
+                What::Code => l.has_codes() || l.password.is_none(),
             }));
         }
     }
@@ -213,9 +219,7 @@ impl Picker {
         glib::spawn_future_local(async move {
             let end = p.go(what, &m, &l).await;
             if let Err(e) = end {
-                if e != CANCELLED {
-                    (p.say)(&e);
-                }
+                (p.say)(&e);
             }
             p.window.destroy();
             p.end();
@@ -223,43 +227,54 @@ impl Picker {
     }
 
     async fn go(&self, what: What, manager: &str, l: &Login) -> Result<(), String> {
-        let mut parts = Vec::new();
-        if matches!(what, What::User | What::Both) {
-            parts.push(Part::Text(l.username.clone().into()));
-        }
-        if what != What::User {
-            let (password, totp) = self.core.secrets(manager, &l.id).await?;
-            match what {
-                What::Code => parts.push(Part::Text(Otp::parse(&totp).ok_or("This login has no one-time codes")?.now().0.into())),
-                _ => {
-                    if what == What::Both {
-                        parts.push(Part::Tab);
-                    }
-                    parts.push(Part::Text(password));
-                }
-            }
-        }
+        let known = self.field.is_some();
         if let Some(f) = &*self.typed.borrow() {
-            f(&parts);
+            f(&parts(&self.core, what, known, manager, l).await?);
             return Ok(());
         }
-        // the same window has to have the focus again: or a password goes
-        // somewhere else
-        let Some(was) = &self.focus else { return Err("There is no window to type in".into()) };
-        let mut back = false;
-        for _ in 0..40 {
-            glib::timeout_future(Duration::from_millis(25)).await;
-            back = wayfire::focus().is_some_and(|f| f.id == was.id);
-            if back {
-                break;
+        type_login(&self.core, self.focus.as_ref(), what, known, manager, l).await
+    }
+}
+
+/// What to type. `all`: instead of what is in the field.
+async fn parts(core: &Core, what: What, all: bool, manager: &str, l: &Login) -> Result<Vec<Part>, String> {
+    let mut parts = if all { vec![Part::All] } else { Vec::new() };
+    if matches!(what, What::User | What::Both) {
+        parts.push(Part::Text(l.username.clone().into()));
+    }
+    if what != What::User {
+        let (password, totp) = core.secrets(manager, &l.id).await?;
+        match what {
+            What::Code => parts.push(Part::Text(Otp::parse(&totp).ok_or("This login has no one-time codes")?.now().0.into())),
+            _ => {
+                if what == What::Both {
+                    parts.push(Part::Tab);
+                }
+                parts.push(Part::Text(password));
             }
         }
-        if !back {
-            return Err("Another window has the focus now, so nothing was typed".into());
-        }
-        glib::timeout_future(Duration::from_millis(80)).await;
-        gio::spawn_blocking(move || typing::type_parts(&parts)).await.map_err(|_| "It could not be typed")?
     }
+    Ok(parts)
+}
+
+pub async fn type_login(core: &Core, focus: Option<&Focus>, what: What, all: bool, manager: &str, l: &Login) -> Result<(), String> {
+    let parts = parts(core, what, all, manager, l).await?;
+    // the same window has to have the focus again: or a password goes
+    // somewhere else
+    let Some(was) = focus else { return Err("There is no window to type in".into()) };
+    let mut back = false;
+    for _ in 0..40 {
+        glib::timeout_future(Duration::from_millis(25)).await;
+        back = wayfire::focus().is_some_and(|f| f.id == was.id);
+        if back {
+            break;
+        }
+    }
+    if !back {
+        return Err("Another window has the focus now, so nothing was typed".into());
+    }
+    glib::timeout_future(Duration::from_millis(80)).await;
+    gio::spawn_blocking(move || typing::type_parts(&parts)).await.map_err(|_| "It could not be typed")?
 }
 
 #[test]

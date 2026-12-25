@@ -15,10 +15,15 @@ use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{zwp_virtual_keyboa
 pub enum Part {
     Text(Secret),
     Tab,
+    /// selects all of the field: what comes next takes its place
+    All,
 }
 
 const TAB: u32 = 15;
 const ENTER: u32 = 28;
+const A: u32 = 30;
+/// The place of Control among the modifiers of xkb.
+const CONTROL: u32 = 4;
 
 /// The keys of the letters and digits: some apps go by the place of a key, and
 /// would take others for Escape or an arrow.
@@ -27,6 +32,8 @@ fn keys() -> impl Iterator<Item = u32> {
 }
 
 struct Batch {
+    /// with Control held
+    control: bool,
     keymap: String,
     codes: Vec<u32>,
 }
@@ -36,16 +43,24 @@ fn batches(parts: &[Part]) -> Vec<Batch> {
     let room = keys().count();
     let mut all = Vec::new();
     let (mut codes, mut used): (Vec<u32>, BTreeMap<char, u32>) = Default::default();
+    if let Some(Part::All) = parts.first() {
+        all.push(Batch { control: true, keymap: keymap(&BTreeMap::from([('a', A)])), codes: vec![A] });
+    }
     let mut flush = |codes: &mut Vec<u32>, used: &mut BTreeMap<char, u32>| {
         if !codes.is_empty() {
-            all.push(Batch { keymap: keymap(used), codes: std::mem::take(codes) });
+            all.push(Batch { control: false, keymap: keymap(used), codes: std::mem::take(codes) });
         }
         used.clear();
     };
     for p in parts {
-        let Part::Text(t) = p else {
-            codes.push(TAB);
-            continue;
+        let t = match p {
+            Part::Text(t) => t,
+            Part::Tab => {
+                codes.push(TAB);
+                continue;
+            }
+            // (only makes sense first)
+            Part::All => continue,
         };
         for c in t.chars() {
             let key = match c {
@@ -129,6 +144,9 @@ pub fn type_parts(parts: &[Part]) -> Result<(), String> {
         queue.roundtrip(&mut state).map_err(|x| e(x.to_string()))?;
         // (apps need a moment to take a new keyboard)
         std::thread::sleep(Duration::from_millis(60));
+        if b.control {
+            keyboard.modifiers(CONTROL, 0, 0, 0);
+        }
         for k in b.codes {
             for down in [1, 0] {
                 time += 4;
@@ -136,6 +154,10 @@ pub fn type_parts(parts: &[Part]) -> Result<(), String> {
                 queue.roundtrip(&mut state).map_err(|x| e(x.to_string()))?;
                 std::thread::sleep(Duration::from_millis(4));
             }
+        }
+        if b.control {
+            keyboard.modifiers(0, 0, 0, 0);
+            queue.roundtrip(&mut state).map_err(|x| e(x.to_string()))?;
         }
         std::thread::sleep(Duration::from_millis(60));
     }
@@ -152,6 +174,8 @@ fn fits_on_keyboards() {
     assert_eq!(b[0].codes.len(), 7);
     assert_eq!((b[0].codes[3], b[0].codes[1]), (TAB, b[0].codes[4]));
     assert!(b[0].keymap.contains("[U20AC]") && b[0].keymap.contains("[U00E9]"));
+    let b = batches(&[Part::All, text("x")]);
+    assert!(b.len() == 2 && b[0].control && b[0].codes == [A] && !b[1].control);
     let many: String = ('!'..='~').collect();
     let b = batches(&[text(&many)]);
     assert_eq!(b.iter().map(|b| b.codes.len()).sum::<usize>(), 94);

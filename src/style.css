@@ -8,6 +8,8 @@
 .one-time { font-family: monospace; font-size: 20px; letter-spacing: 2px; }
 .picker { border-radius: 16px; background: @window_bg_color; color: @window_fg_color; box-shadow: 0 6px 24px alpha(black, .35), 0 0 0 1px alpha(currentColor, .12); }
 window.picker-window { background: none; }
+.offer { margin: 12px; padding: 6px; border-radius: 12px; background: @popover_bg_color; color: @popover_fg_color; box-shadow: 0 3px 12px alpha(black, .3), 0 0 0 1px alpha(currentColor, .12); }
+.offer-row { padding: 6px 8px; font-weight: normal; }
 .picker listview { background: none; }
 .ask-title { font-size: 20px; font-weight: 700; }
 .code { font-family: monospace; font-size: 17px; letter-spacing: 1px; }

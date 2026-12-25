@@ -110,6 +110,7 @@ fn parse(json: &str) -> Result<Vec<Login>, String> {
             totp: l.totp_uri,
             notes: i.content.note,
             careful: false,
+            codes: Default::default(),
             modified: super::time(i.modify_time.as_deref()),
         });
     }

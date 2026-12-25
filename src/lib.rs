@@ -11,6 +11,7 @@ pub mod keyring;
 pub mod login;
 pub mod managers;
 pub mod otp;
+pub mod offer;
 pub mod picker;
 pub mod qr;
 pub mod screen;

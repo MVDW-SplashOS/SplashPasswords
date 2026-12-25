@@ -124,6 +124,7 @@ fn parse(json: &str) -> Result<Vec<Login>, String> {
                 totp: l.totp.unwrap_or_default(),
                 notes: e.notes.unwrap_or_default(),
                 careful: e.reprompt != 0,
+                codes: Default::default(),
                 modified: super::time(e.revised.as_deref()),
             }
         })

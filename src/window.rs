@@ -41,7 +41,7 @@ pub struct Window {
     filters: RefCell<Vec<Option<String>>>,
     rows: gio::ListStore,
     pub list: gtk::ListView,
-    select: gtk::SingleSelection,
+    pub select: gtk::SingleSelection,
     empty: gtk::Stack,
     status: adw::StatusPage,
     side: adw::NavigationPage,
@@ -61,6 +61,9 @@ pub struct Detail {
     pub password: adw::ActionRow,
     pub show: gtk::ToggleButton,
     pub code: adw::ActionRow,
+    /// asks its manager for the code key
+    pub ask: gtk::Button,
+    asked: Cell<bool>,
     clock: RefCell<Option<glib::SourceId>>,
     otp: RefCell<Option<Otp>>,
 }
@@ -178,14 +181,17 @@ impl Window {
                 now.append(&code);
                 now.append(&left);
                 let copy = gtk::Button::builder().child(&now).tooltip_text("Copy the Code").css_classes(["flat", "code-button"]).build();
+                let known = of.borrow().upgrade().and_then(|w| w.core.known_codes(m, l));
                 let (of, m, id) = (of.clone(), m.clone(), l.id.clone());
                 copy.connect_clicked(move |_| if let Some(w) = of.borrow().upgrade() {
                     w.copy_code(&m, &id);
                 });
                 row.append(&copy);
-                match Otp::parse(&l.totp) {
+                match Otp::parse(known.as_ref().map_or("", |t| t.as_str())) {
                     // (its manager wants the password again first)
                     Some(_) if l.careful => code.set_label("••• •••"),
+                    // (or only tells it when asked: a click does that)
+                    None if known.is_none() => code.set_label("••• •••"),
                     Some(o) => {
                         tell(&code, &left, &o);
                         in_sight.borrow_mut().push((code.downgrade(), left.downgrade(), o));
@@ -347,7 +353,7 @@ impl Window {
         let any = !all.is_empty();
         let codes = self.codes.is_active();
         if codes {
-            all.retain(|(_, l)| !l.totp.is_empty());
+            all.retain(|(_, l)| l.has_codes());
         }
         let any = any && (!codes || !all.is_empty());
         all.retain(|(m, l)| filter.as_ref().is_none_or(|f| f == m) && l.matches(&text));
@@ -509,8 +515,10 @@ impl Window {
         group.add(&password);
         let code = row("One-Time Code", "");
         code.add_css_class("one-time-row");
+        let ask = gtk::Button::builder().icon_name("view-reveal-symbolic").tooltip_text("Show").valign(gtk::Align::Center).css_classes(["flat"]).build();
+        code.add_suffix(&ask);
         code.add_suffix(&copy("code"));
-        code.set_visible(!l.totp.is_empty());
+        code.set_visible(l.has_codes());
         group.add(&code);
         page.add(&group);
         if !l.urls.is_empty() {
@@ -555,8 +563,21 @@ impl Window {
         let page = adw::NavigationPage::builder().title(l.name()).child(&view).build();
         self.split.set_content(Some(&page));
         // (a careful one is only shown when the password was given again)
-        let otp = Otp::parse(&l.totp).filter(|_| !l.careful);
-        let d = Rc::new(Detail { manager, login: l, page, password, show, code, clock: RefCell::default(), otp: RefCell::new(otp) });
+        let known = self.core.known_codes(&manager, &l).filter(|_| !l.careful);
+        let otp = known.as_ref().and_then(|t| Otp::parse(t));
+        ask.set_visible(known.is_none());
+        let w = me.clone();
+        ask.connect_clicked(move |_| if let Some(w) = w.upgrade() {
+            w.with_secrets(
+                |w, d, _, t| {
+                    d.learn(&t);
+                    // (it is in the list now too)
+                    w.fill();
+                },
+                |_| {},
+            );
+        });
+        let d = Rc::new(Detail { manager, login: l, page, password, show, code, ask, asked: Cell::new(false), clock: RefCell::default(), otp: RefCell::new(otp) });
         self.detail.replace(Some(d.clone()));
         d.tick();
         d.start();
@@ -628,9 +649,14 @@ impl Window {
         let (me, m, id) = (self.clone(), manager.to_string(), id.to_string());
         glib::spawn_future_local(async move {
             match me.core.secrets(&m, &id).await {
-                Ok((_, t)) => if let Some(o) = Otp::parse(&t) {
-                    copy_secret(&me.window, &o.now().0);
-                    me.toast(&format!("Code copied, for {} seconds", FORGET.as_secs()));
+                Ok((_, t)) => match Otp::parse(&t) {
+                    Some(o) => {
+                        copy_secret(&me.window, &o.now().0);
+                        me.toast(&format!("Code copied, for {} seconds", FORGET.as_secs()));
+                        // (a manager may have told its key only now)
+                        me.fill();
+                    }
+                    None => me.toast("The key of its codes is not understood"),
                 },
                 Err(e) if e == CANCELLED => {}
                 Err(e) => me.toast(&e),
@@ -821,7 +847,9 @@ impl Window {
 impl Detail {
     /// The code key, for a manager that only tells it when asked.
     fn learn(self: &Rc<Self>, totp: &str) {
-        if self.otp.borrow().is_none() && !totp.is_empty() {
+        if self.otp.borrow().is_none() && (!totp.is_empty() || self.login.has_codes()) {
+            self.asked.set(true);
+            self.ask.set_visible(false);
             self.otp.replace(Otp::parse(totp));
             self.tick();
             self.start();
@@ -834,7 +862,7 @@ impl Detail {
             self.code.set_subtitle(&spaced(&code));
             self.code.set_title(&format!("One-Time Code · {left} s"));
             self.code.set_visible(true);
-        } else if self.login.careful {
+        } else if self.login.careful || self.login.totp.is_empty() && !self.asked.get() {
             self.code.set_subtitle("••• •••");
         } else if self.code.is_visible() {
             self.code.set_subtitle("Its key is not understood");
@@ -944,6 +972,7 @@ impl Editor {
                 totp: Secret::new(totp.trim().into()),
                 notes: Secret::new(x.notes.text().into()),
                 careful: false,
+                codes: Default::default(),
                 modified: glib::real_time() / 1_000_000,
             };
             if new.title.is_empty() && new.urls.is_empty() && new.username.is_empty() {
