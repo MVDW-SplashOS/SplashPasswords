@@ -32,13 +32,19 @@ fn flatpak(info: &str) -> Option<String> {
     app.lines().find_map(|l| l.strip_prefix("name=")).map(|n| n.trim().to_string()).filter(|n| !n.is_empty())
 }
 
+/// Whether this is the app of the program `base`. A desktop file may have no
+/// Exec line (QEMU's), and then gio's `executable()` crashes on the NULL.
+fn runs(app: &gio::AppInfo, base: &str) -> bool {
+    app.commandline().is_some() && app.executable().file_name().is_some_and(|f| f == base)
+}
+
 fn title(id: &str, program: &str) -> String {
     let base = program.rsplit('/').next().unwrap_or(program);
     if base.starts_with("git-credential") || base.starts_with("git-remote") {
         return "Git".into();
     }
     let app = gio::AppInfo::all().into_iter().find(|a| {
-        a.id().is_some_and(|i| !id.is_empty() && i.trim_end_matches(".desktop") == id) || !base.is_empty() && a.executable().file_name().is_some_and(|f| f == base)
+        a.id().is_some_and(|i| !id.is_empty() && i.trim_end_matches(".desktop") == id) || !base.is_empty() && runs(a, base)
     });
     match app {
         Some(a) => a.name().into(),

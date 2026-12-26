@@ -85,6 +85,10 @@ fn main() {
     let bus = bus();
     std::env::set_var("XDG_CONFIG_HOME", bus.2.join("config"));
     std::env::set_var("XDG_DATA_HOME", bus.2.join("data"));
+    // an app without an Exec line, such as QEMU's, is no reason to crash
+    let apps = bus.2.join("data/applications");
+    std::fs::create_dir_all(&apps).unwrap();
+    std::fs::write(apps.join("nothing.desktop"), "[Desktop Entry]\nType=Application\nName=Nothing\nNoDisplay=true\n").unwrap();
     let c = gio::DBusConnection::for_address_sync(&bus.1, gio::DBusConnectionFlags::AUTHENTICATION_CLIENT | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION, None, gio::Cancellable::NONE).unwrap();
     let asked: Rc<RefCell<Vec<String>>> = Rc::default();
     let said = || std::mem::take(&mut *asked.borrow_mut());
