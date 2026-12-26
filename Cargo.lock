@@ -1842,7 +1842,7 @@ dependencies = [
 [[package]]
 name = "splash-ui"
 version = "0.1.0"
-source = "git+https://github.com/MVDW-SplashOS/SplashKit#aaa01c1adf9f1020796f90991e330b80ae82777b"
+source = "git+https://github.com/MVDW-SplashOS/SplashKit#d24465be5e62642aaf0180b90fdeb0ceeadca98e"
 dependencies = [
  "glib",
  "gtk4",
@@ -1852,7 +1852,7 @@ dependencies = [
 [[package]]
 name = "splash-v4l"
 version = "0.1.0"
-source = "git+https://github.com/MVDW-SplashOS/SplashKit#aaa01c1adf9f1020796f90991e330b80ae82777b"
+source = "git+https://github.com/MVDW-SplashOS/SplashKit#d24465be5e62642aaf0180b90fdeb0ceeadca98e"
 dependencies = [
  "image",
  "libc",
