@@ -57,7 +57,9 @@
     <signal name="Step"><arg name="job" type="s"/><arg name="what" type="s"/><arg name="text" type="s"/></signal>
   </interface>
   <interface name="com.splashos.Passwords.Fields">
-    <method name="Offer"><arg name="output" type="s" direction="in"/><arg name="x" type="i" direction="in"/><arg name="y" type="i" direction="in"/><arg name="width" type="i" direction="in"/><arg name="height" type="i" direction="in"/><arg name="page" type="s" direction="in"/><arg name="asks" type="s" direction="in"/></method>
+    <method name="Offer"><arg name="window" type="t" direction="in"/><arg name="output" type="s" direction="in"/><arg name="field" type="(iiii)" direction="in"/><arg name="pointer" type="(ii)" direction="in"/><arg name="menu" type="b" direction="in"/><arg name="page" type="s" direction="in"/><arg name="asks" type="s" direction="in"/></method>
+    <method name="Search"><arg name="page" type="s" direction="in"/><arg name="asks" type="s" direction="in"/></method>
+    <method name="Choose"/>
     <method name="Withdraw"/>
   </interface>
 </node>

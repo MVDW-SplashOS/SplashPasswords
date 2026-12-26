@@ -93,7 +93,7 @@ impl Picker {
         window.set_child(Some(&root));
 
         let title = focus.as_ref().map(|f| f.title.clone()).unwrap_or_default();
-        let mut all: Vec<(u32, String, Login)> = core.logins().into_iter().map(|(m, l)| (field.as_ref().map_or_else(|| rank(&l, &title), |f| f.rank(&l, &title)), m, l)).collect();
+        let mut all: Vec<(u32, String, Login)> = core.logins().into_iter().filter(|(_, l)| field.as_ref().is_none_or(|f| f.takes(l))).map(|(m, l)| (field.as_ref().map_or_else(|| rank(&l, &title), |f| f.rank(&l, &title)), m, l)).collect();
         all.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.name().to_lowercase().cmp(&b.2.name().to_lowercase())));
         let all = all.into_iter().map(|(_, m, l)| (m, l)).collect();
         let p = Rc::new(Picker { window, search, list, buttons, core: core.clone(), all, shown: RefCell::default(), focus, field, typed: RefCell::default(), closed: RefCell::default(), say });
@@ -191,6 +191,7 @@ impl Picker {
     fn usual(&self) -> What {
         match (self.selected(), self.field.as_ref().and_then(|f| f.what)) {
             (Some((_, l)), _) if l.only_code() => What::Code,
+            (_, Some(What::Code)) => What::Code,
             (Some((_, l)), Some(w)) if !l.username.is_empty() => w,
             _ => What::Password,
         }
@@ -258,7 +259,10 @@ async fn parts(core: &Core, what: What, all: bool, manager: &str, l: &Login) -> 
 }
 
 pub async fn type_login(core: &Core, focus: Option<&Focus>, what: What, all: bool, manager: &str, l: &Login) -> Result<(), String> {
-    let parts = parts(core, what, all, manager, l).await?;
+    type_into(focus, parts(core, what, all, manager, l).await?).await
+}
+
+pub async fn type_into(focus: Option<&Focus>, parts: Vec<Part>) -> Result<(), String> {
     // the same window has to have the focus again: or a password goes
     // somewhere else
     let Some(was) = focus else { return Err("There is no window to type in".into()) };

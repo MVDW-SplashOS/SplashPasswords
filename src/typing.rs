@@ -17,13 +17,24 @@ pub enum Part {
     Tab,
     /// selects all of the field: what comes next takes its place
     All,
+    /// this letter with Control
+    Control(char),
 }
 
 const TAB: u32 = 15;
 const ENTER: u32 = 28;
-const A: u32 = 30;
 /// The place of Control among the modifiers of xkb.
 const CONTROL: u32 = 4;
+
+/// Where the letters of the shortcuts are.
+fn place(letter: char) -> u32 {
+    match letter {
+        'x' => 45,
+        'c' => 46,
+        'v' => 47,
+        _ => 30,
+    }
+}
 
 /// The keys of the letters and digits: some apps go by the place of a key, and
 /// would take others for Escape or an arrow.
@@ -43,8 +54,13 @@ fn batches(parts: &[Part]) -> Vec<Batch> {
     let room = keys().count();
     let mut all = Vec::new();
     let (mut codes, mut used): (Vec<u32>, BTreeMap<char, u32>) = Default::default();
-    if let Some(Part::All) = parts.first() {
-        all.push(Batch { control: true, keymap: keymap(&BTreeMap::from([('a', A)])), codes: vec![A] });
+    let shortcut = match parts.first() {
+        Some(Part::All) => Some('a'),
+        Some(Part::Control(c)) => Some(*c),
+        _ => None,
+    };
+    if let Some(c) = shortcut {
+        all.push(Batch { control: true, keymap: keymap(&BTreeMap::from([(c, place(c))])), codes: vec![place(c)] });
     }
     let mut flush = |codes: &mut Vec<u32>, used: &mut BTreeMap<char, u32>| {
         if !codes.is_empty() {
@@ -60,7 +76,7 @@ fn batches(parts: &[Part]) -> Vec<Batch> {
                 continue;
             }
             // (only makes sense first)
-            Part::All => continue,
+            Part::All | Part::Control(_) => continue,
         };
         for c in t.chars() {
             let key = match c {
@@ -175,7 +191,9 @@ fn fits_on_keyboards() {
     assert_eq!((b[0].codes[3], b[0].codes[1]), (TAB, b[0].codes[4]));
     assert!(b[0].keymap.contains("[U20AC]") && b[0].keymap.contains("[U00E9]"));
     let b = batches(&[Part::All, text("x")]);
-    assert!(b.len() == 2 && b[0].control && b[0].codes == [A] && !b[1].control);
+    assert!(b.len() == 2 && b[0].control && b[0].codes == [30] && !b[1].control);
+    let b = batches(&[Part::Control('v')]);
+    assert!(b.len() == 1 && b[0].control && b[0].codes == [47] && b[0].keymap.contains("[U0076]"));
     let many: String = ('!'..='~').collect();
     let b = batches(&[text(&many)]);
     assert_eq!(b.iter().map(|b| b.codes.len()).sum::<usize>(), 94);

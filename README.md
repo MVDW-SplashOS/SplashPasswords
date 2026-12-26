@@ -12,9 +12,10 @@ them out when an app asks for a password.
   passwords here.
 - **When an app asks for a login that a manager has**, a window shows which
   ones fit, and you choose. The app gets only that one.
-- **A right click on a field to sign in with**, in any app: your logins for that
-  site or app show up next to it, and the one you choose is filled in. The
-  shell finds the field (`src/handles/logins.rs` there).
+- **A right click on a field to sign in with**, or for a one-time code, in any
+  app: "Passwords…" in the menu there opens the search, with the logins for that
+  site or app first, and the one you choose is typed in. The shell finds the
+  field (`src/handles/logins.rs` there); Surf has it in its own menu.
 - **Super+P** anywhere: search a login, and it is typed in the app you are in.
   Enter types the password, Shift+Enter the user name too, with a Tab between.
 - **One-time codes**, so no other authenticator app is needed: all of them are
@@ -76,7 +77,7 @@ anew each time. YubiKey and Duo do not work there.
 | `src/client.rs` | which app is asking |
 | `src/control.rs` | what Settings uses to connect managers |
 | `src/ask.rs` | the windows that ask |
-| `src/offer.rs` | the logins next to a field |
+| `src/offer.rs` | the menu at a field |
 | `src/picker.rs`, `src/typing.rs` | Super+P |
 | `src/window.rs` | the app |
 | `src/authenticator.rs` | adding codes, and the guides for other apps |

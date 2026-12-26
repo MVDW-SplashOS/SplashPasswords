@@ -12,11 +12,11 @@ pub struct Focus {
     pub title: String,
 }
 
-fn call(method: &str) -> Option<Value> {
+fn call(method: &str, data: Value) -> Option<Value> {
     let mut s = UnixStream::connect(std::env::var("WAYFIRE_SOCKET").ok()?).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(1))).ok()?;
     s.set_write_timeout(Some(Duration::from_secs(1))).ok()?;
-    let body = json!({ "method": method, "data": {} }).to_string();
+    let body = json!({ "method": method, "data": data }).to_string();
     s.write_all(&(body.len() as u32).to_ne_bytes()).ok()?;
     s.write_all(body.as_bytes()).ok()?;
     let mut n = [0; 4];
@@ -27,7 +27,15 @@ fn call(method: &str) -> Option<Value> {
 }
 
 pub fn focus() -> Option<Focus> {
-    let v = call("window-rules/get-focused-view")?;
+    read(&call("window-rules/get-focused-view", json!({}))?)
+}
+
+/// A window by its number: a menu of it may have the focus.
+pub fn window(id: u64) -> Option<Focus> {
+    read(&call("window-rules/view-info", json!({ "id": id }))?)
+}
+
+fn read(v: &Value) -> Option<Focus> {
     let i = v.get("info").filter(|i| i.is_object())?;
     let text = |k: &str| i[k].as_str().unwrap_or("").to_string();
     Some(Focus { id: i["id"].as_u64()?, app: text("app-id"), title: text("title") })

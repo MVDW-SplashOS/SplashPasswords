@@ -286,6 +286,7 @@ fn logins(a: &Rc<App>, _: &std::path::Path) {
             Part::Text(t) => t.to_string(),
             Part::Tab => "<tab>".into(),
             Part::All => "<all>".into(),
+        Part::Control(c) => format!("<{c}>"),
         }).collect()).clear())));
     };
     listen(&p);
@@ -356,14 +357,28 @@ fn offer(a: &Rc<App>, _: &std::path::Path) {
     // nothing without a vault
     assert_eq!(offer(field(Some("github.com"), What::Both)), None);
     filled(a);
-    // two accounts and the search
-    assert_eq!(offer(field(Some("github.com"), What::Both)), Some(3));
+    // what a menu has, and the search; only that next to the app's own menu
+    assert_eq!(offer(field(Some("github.com"), What::Both)), Some(5));
     shot(&a.offer.borrow().as_ref().unwrap().window, "offer");
-    // nothing fits: only the search; and nothing at all at a name alone
-    assert_eq!(offer(field(Some("github.com.evil.org"), What::Password)), Some(1));
-    assert_eq!(offer(field(Some("example.org"), What::User)), None);
-    assert_eq!(offer(field(None, What::Password)), Some(1));
+    let usable = || a.offer.borrow().as_ref().unwrap().rows.iter().map(|b| b.is_sensitive()).collect::<Vec<_>>();
+    assert_eq!(usable(), [true; 5]);
+    offer(field(None, What::Password));
+    assert_eq!(usable(), [false, false, true, true, true]);
+    assert_eq!(offer(Field { menu: true, ..field(None, What::Code) }), Some(1));
     a.withdraw();
+    // at a code: only what has one, and that is what Enter types
+    let p = glib::MainContext::default().block_on(a.pick_for(false, None, Some(field(Some("github.com"), What::Code)))).unwrap();
+    settle(200);
+    assert!(p.search.has_focus() || p.search.first_child().is_some() && gtk::prelude::GtkWindowExt::focus(&p.window).is_some_and(|w| w.is_ancestor(&p.search)), "ready to search");
+    assert!(p.list.row_at_index(0).is_some() && p.list.row_at_index(1).is_none());
+    shot(&p.window, "offer-code");
+    let typed: Rc<RefCell<Vec<Part>>> = Rc::default();
+    let t = typed.clone();
+    p.typed.replace(Some(Box::new(move |parts| t.borrow_mut().extend(parts.iter().cloned()))));
+    p.key(gdk::Key::Return, gdk::ModifierType::empty());
+    assert!(until(1000, || !typed.borrow().is_empty()));
+    assert!(matches!(&typed.borrow()[..], [Part::All, Part::Text(t)] if t.len() == 6 && t.chars().all(|c| c.is_ascii_digit())));
+    until(1000, || a.picker.borrow().is_none());
     // the search knows the field: the site first, and both are typed
     let p = glib::MainContext::default().block_on(a.pick_for(false, None, Some(field(Some("weather.example"), What::Both)))).unwrap();
     let typed: Rc<RefCell<Vec<String>>> = Rc::default();
@@ -372,13 +387,14 @@ fn offer(a: &Rc<App>, _: &std::path::Path) {
         Part::Text(t) => t.to_string(),
         Part::Tab => "<tab>".into(),
         Part::All => "<all>".into(),
+        Part::Control(c) => format!("<{c}>"),
     })))));
     p.key(gdk::Key::Return, gdk::ModifierType::empty());
     assert!(until(1000, || !typed.borrow().is_empty()));
     assert_eq!(*typed.borrow(), ["<all>", "max", "<tab>", "pw-w"]);
     until(1000, || a.picker.borrow().is_none());
     a.core.lock();
-    assert_eq!(offer(field(Some("github.com"), What::Both)), Some(1));
+    assert_eq!(offer(field(Some("github.com"), What::Both)), Some(5));
     a.withdraw();
     assert!(a.offer.borrow().is_none());
 }
